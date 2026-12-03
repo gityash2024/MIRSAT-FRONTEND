@@ -47,6 +47,7 @@ export function AssetPlans({ assetId, fromAsset }) {
           <PlanLink
             $primary
             to={root + "/create?" + new URLSearchParams({ asset: assetId })}
+            state={{ fromAsset }}
           >
             <Plus size={16} />
             {m("Create Maintenance Plan")}
@@ -130,6 +131,12 @@ function ReadingDialog({ equipment, latest, actor, path, onClose, onSaved }) {
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const submission = useRef({ key: "", signature: "", file: null });
+  const readingValue = Number(reading);
+  const valid = reading !== "" && Number.isFinite(readingValue) &&
+    readingValue >= (latest?.value ?? 0) && readingValue <= 1e9 &&
+    Math.abs(readingValue * 10000 - Math.round(readingValue * 10000)) < 0.01 &&
+    Number.isFinite(Date.parse(time)) && time <= localDateTime() &&
+    (!file || file.size <= 10485760);
   return (
     <Modal
       title={m("Record New Reading")}
@@ -142,12 +149,8 @@ function ReadingDialog({ equipment, latest, actor, path, onClose, onSaved }) {
         <form
           onSubmit={async (event) => {
             event.preventDefault();
-            if (busy) return;
+            if (busy || !valid) return;
             setError("");
-            if (file?.size > 10485760) {
-              setError(m("Select a PNG, JPEG or PDF file up to 10 MB"));
-              return;
-            }
             const enteredAt = new Date(time);
             const latestAt = latest?.recordedAt && new Date(latest.recordedAt);
             // A datetime-local control rounds to minutes. Preserve a same-minute timestamp.
@@ -267,13 +270,14 @@ function ReadingDialog({ equipment, latest, actor, path, onClose, onSaved }) {
                 />
               </ReadingFile>
               <MutedText>{m("PNG, JPEG or PDF up to 10 MB")}</MutedText>
+              {file?.size > 10485760 && <ErrorBox role="alert">{m("Select a PNG, JPEG or PDF file up to 10 MB")}</ErrorBox>}
             </FieldLabel>
             {error && <ErrorBox role="alert">{m(error)}</ErrorBox>}
             <Row data-reading-actions>
               <PlanButton type="button" disabled={busy} onClick={onClose}>
                 {m("Cancel")}
               </PlanButton>
-              <PlanButton type="submit" $primary disabled={busy}>
+              <PlanButton type="submit" $primary disabled={busy || !valid}>
                 {m(busy ? "Saving…" : "Save Reading")}
               </PlanButton>
             </Row>

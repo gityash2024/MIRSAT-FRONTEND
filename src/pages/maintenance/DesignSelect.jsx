@@ -197,21 +197,27 @@ const SearchRow = styled.span`
   display: flex;
   align-items: stretch;
   min-width: 0;
-  > input { flex: 1; min-width: 0; }
+  position: relative;
+  > input {
+    flex: 1;
+    min-width: 0;
+    padding-inline-end: 44px;
+  }
   > button {
+    position: absolute;
+    inset-inline-end: 1px;
+    inset-block: 1px;
     display: grid;
     place-items: center;
     padding-inline: 10px;
-    border: 1px solid #ccd8ea;
-    border-inline-start: 0;
-    border-start-end-radius: 6px;
-    border-end-end-radius: 6px;
-    background: var(--color-panel, white);
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
     color: var(--color-navy);
   }
 `;
 
-export function SearchableSelect({ value, options, onChange, placeholder, required, disabled, label, name }) {
+export function SearchableSelect({ value, options, onChange, placeholder, required, disabled, label, name, actions }) {
   const [search, setSearch] = useState("");
   const input = useRef(null);
   const matches = options.filter((item) =>
@@ -219,7 +225,15 @@ export function SearchableSelect({ value, options, onChange, placeholder, requir
   );
   return (
     <Wrapper>
-      <Combobox value={value || ""} onChange={(next) => onChange(next || "")} onClose={() => setSearch("")} disabled={disabled} immediate>
+      <Combobox value={value || ""} onChange={(next) => {
+        if (next?.onClick) {
+          window.requestAnimationFrame(() => {
+            input.current?.blur();
+            next.onClick();
+          });
+        } else onChange(next || "");
+      }}
+        onClose={() => setSearch("")} disabled={disabled} immediate>
         <SearchRow>
           <ComboboxInput ref={input} aria-label={label} placeholder={placeholder}
             displayValue={(id) => options.find((item) => item.value === id)?.label || ""}
@@ -233,6 +247,9 @@ export function SearchableSelect({ value, options, onChange, placeholder, requir
             <Option as={ComboboxOption} key={item.value} value={item.value}>{item.label}</Option>
           ))}
           {required && matches.length === 0 && <Option as={ComboboxOption} value="" disabled>{placeholder}</Option>}
+          {actions?.map(({ label: text, onClick }) => (
+            <Option as={ComboboxOption} key={text} value={{ onClick }}>{text}</Option>
+          ))}
         </Options>
       </Combobox>
       <select data-validation-control aria-hidden="true" tabIndex={-1} name={name}

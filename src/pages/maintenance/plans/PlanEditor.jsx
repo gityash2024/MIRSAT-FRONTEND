@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import styled from "styled-components";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   CalendarDays,
@@ -8,8 +8,9 @@ import {
   Clock3,
   Plus,
 } from "lucide-react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ErrorBox, ResourceState, useCopy, useResource } from "../shared";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { ErrorBox, Modal, ResourceState, WholeQuantity, useCopy, useResource } from "../shared";
+import { SearchableSelect } from "../DesignSelect";
 import {
   maintenanceService,
   maintenanceError,
@@ -24,6 +25,7 @@ import {
   PlanHeader,
   PlanLink,
   PlanPage,
+  PlanTable,
   Row,
   Section,
   Stack,
@@ -69,9 +71,10 @@ const RequiredPartRow = styled.div`
     > :first-child { grid-column: 1 / -1; }
   }
 `;
-
-const partPrecision = (part) =>
-  /^(piece|pcs?)$/i.test(part?.unit?.trim() || "") ? 0 : part?.unitPrecision ?? 4;
+const ReviewPartsTable = styled(PlanTable)`
+  table { min-width: 390px; }
+  th, td { padding: 10px 12px; }
+`;
 
 const EditorToggle = styled(FieldLabel)`
   display: flex;
@@ -287,9 +290,12 @@ function Editor({ existing, assetId }) {
     date = usePlanDate(),
     labels = usePlanLabels(),
     navigate = useNavigate();
+  const origin = useLocation().state?.fromAsset;
   const [values, setValues] = useState(() =>
     existing ? editorValues(existing) : defaultValues(assetId),
   );
+  const baseline = useRef(JSON.stringify(values));
+  const [leave, setLeave] = useState(false);
   const [review, setReview] = useState(false),
     [saving, setSaving] = useState(false),
     [error, setError] = useState("");
@@ -372,27 +378,26 @@ function Editor({ existing, assetId }) {
   const partFor = (id) =>
     data.parts?.find((part) => part._id === id) ||
     existing?.requiredParts.find((row) => idOf(row.part) === id)?.part;
-  const validRequiredParts = () => {
-    const invalid = values.requiredParts.find(({ part, quantity }) => {
-      const precision = partPrecision(partFor(part));
-      const previous = existing?.requiredParts.find((row) => idOf(row.part) === part);
-      if (previous && Number(quantity) === previous.quantity) return false;
-      const syntax = precision === 0
-        ? /^\d+$/
-        : new RegExp(`^\\d+(?:\\.\\d{1,${precision}})?$`);
-      return !part || !syntax.test(String(quantity)) ||
-        Number(quantity) <= 0 || Number(quantity) > 1e9;
-    });
-    if (invalid) {
-      setError(m(partPrecision(partFor(invalid.part)) === 0
-        ? "Piece quantities must be positive whole numbers"
-        : "Enter a positive quantity within the allowed precision"));
-    }
-    return !invalid;
+  const quantityInvalid = ({ part, quantity }) => {
+    const previous = existing?.requiredParts.find((row) => idOf(row.part) === part);
+    if (previous && Number(quantity) === previous.quantity) return false;
+    return !/^\d+$/.test(String(quantity)) || Number(quantity) < 1 || Number(quantity) > 1e9;
   };
-  const back = existing ? root + "/" + existing._id : root;
+  const invalidParts = values.requiredParts.some((row, index) => !row.part || quantityInvalid(row) ||
+    values.requiredParts.findIndex((item) => item.part === row.part) !== index);
+  const assetOrigin = !existing && origin?.tab === "plans" && origin.path === `/assets/${assetId}`;
+  const back = existing ? root + "/" + existing._id : assetOrigin ? origin.path : root;
+  const backState = assetOrigin ? { assetTab: "plans" } : undefined;
+  const goBack = () => navigate(back, { state: backState });
+  const onBack = (event) => {
+    event.preventDefault();
+    if (baseline.current !== JSON.stringify(values)) setLeave(true);
+    else goBack();
+  };
+  const invalid = invalidParts || !values.name.trim() || !values.asset || !values.equipment ||
+    !values.template || !values.timezone || (values.automatic && data.canSchedule !== false && !values.assignedTo.length);
   const submit = async () => {
-    if (saving || !validRequiredParts()) return;
+    if (saving || invalid) return;
     setSaving(true);
     setError("");
     try {
@@ -404,7 +409,7 @@ function Editor({ existing, assetId }) {
         }),
         existing ? "put" : "post",
       );
-      navigate(root + "/" + saved._id);
+      navigate(root + "/" + saved._id, { state: assetOrigin ? { fromAsset: origin } : undefined });
     } catch (err) {
       setError(maintenanceError(err));
       setSaving(false);
@@ -413,9 +418,9 @@ function Editor({ existing, assetId }) {
   return (
     <PlanPage data-plan-screen>
       <Row>
-        <PlanLink to={back}>
+        <PlanLink to={back} state={backState} onClick={onBack}>
           <ArrowLeft size={16} />
-          {m("Maintenance Plans")}
+          {m("Back")}
         </PlanLink>
       </Row>
       <PlanHeader>
@@ -451,7 +456,7 @@ function Editor({ existing, assetId }) {
         onSubmit={(event) => {
           event.preventDefault();
           if (review) void submit();
-          else if (validRequiredParts()) {
+          else if (!invalid) {
             setError("");
             setReview(true);
           }
@@ -461,7 +466,10 @@ function Editor({ existing, assetId }) {
           <Stack>
             {review ? (
               <Section>
-                <h2>{m("Review")}</h2>
+                <Row $between>
+                  <h2>{m("Review")}</h2>
+                  <PlanButton type="button" disabled={saving} onClick={() => setReview(false)}>{m("Edit plan details")}</PlanButton>
+                </Row>
                 <h3>{values.name}</h3>
                 <p>
                   {assetName(
@@ -486,6 +494,27 @@ function Editor({ existing, assetId }) {
                 <p>
                   {m("Time Zone")}: {values.timezone}
                 </p>
+                {values.requiredParts.length > 0 && (
+                  <div>
+                    <h3>{m("Required Parts")}</h3>
+                    <ReviewPartsTable>
+                      <table aria-label={m("Required Parts")}>
+                        <thead>
+                          <tr>{["Part", "Part Number", "Quantity", "Unit"].map((label) => <th key={label} scope="col">{m(label)}</th>)}</tr>
+                        </thead>
+                        <tbody>
+                          {values.requiredParts.map(({ part, quantity }) => {
+                            const item = partFor(part);
+                            return <tr key={part}>
+                              <td>{item?.name || "—"}</td><td>{item?.sku || "—"}</td>
+                              <td>{quantity}</td><td>{item?.unit ? m(item.unit) : "—"}</td>
+                            </tr>;
+                          })}
+                        </tbody>
+                      </table>
+                    </ReviewPartsTable>
+                  </div>
+                )}
                 <ProcedureTree record={data.procedure} />
               </Section>
             ) : (
@@ -718,64 +747,30 @@ function Editor({ existing, assetId }) {
                     </Row>
                     {values.requiredParts.map((row, index) => {
                       const part = partFor(row.part);
-                      const precision = partPrecision(part);
+                      const updateRow = (changes) => change(
+                        "requiredParts", values.requiredParts.map((item, i) => i === index ? { ...item, ...changes } : item),
+                      );
+                      const items = (data.parts || []).map((item) => ({
+                        value: item._id, label: `${item.name} · ${item.sku}`,
+                      }));
+                      if (row.part && !items.some((item) => item.value === row.part))
+                        items.push({ value: row.part, label: part?.name || row.part });
                       return (
                       <RequiredPartRow key={index}>
                         <FieldLabel>
                           {m("Part")}
-                          <select
-                            required
-                            value={row.part}
-                            onChange={(event) =>
-                              change(
-                                "requiredParts",
-                                values.requiredParts.map((item, i) =>
-                                  i === index
-                                    ? { ...item, part: event.target.value }
-                                    : item,
-                                ),
-                              )
-                            }
-                          >
-                            <option value="">{m("Select")}</option>
-                            {data.parts?.map((part) => (
-                              <option key={part._id} value={part._id}>
-                                {part.name} · {part.sku}
-                              </option>
-                            ))}
-                            {row.part &&
-                              !data.parts?.some(
-                                (part) => part._id === row.part,
-                              ) && (
-                                <option value={row.part}>
-                                  {existing?.requiredParts.find(
-                                    (item) => idOf(item.part) === row.part,
-                                  )?.part?.name || row.part}
-                                </option>
-                              )}
-                          </select>
+                          <SearchableSelect label={m("Part")} placeholder={m("Select")}
+                            required value={row.part} options={items}
+                            onChange={(selected) => updateRow({ part: selected })} />
                         </FieldLabel>
                         <FieldLabel>
                           {m("Quantity")}
-                          <input
-                            required
-                            type="text"
-                            inputMode={precision === 0 ? "numeric" : "decimal"}
-                            value={row.quantity}
-                            onChange={(event) =>
-                              change(
-                                "requiredParts",
-                                values.requiredParts.map((item, i) =>
-                                  i === index
-                                    ? {
-                                        ...item,
-                                        quantity: event.target.value,
-                                      }
-                                    : item,
-                                ),
-                              )
-                            }
-                          />
+                          <WholeQuantity required value={row.quantity} aria-label={m("Quantity")}
+                            aria-invalid={quantityInvalid(row) || undefined}
+                            onChange={(quantity) => updateRow({ quantity })} />
+                          {quantityInvalid(row) && (
+                            <small role="alert" style={{ color: "var(--color-error)" }}>{m("Enter a whole number of 1 or more.")}</small>
+                          )}
                         </FieldLabel>
                         <FieldLabel>
                           {m("Unit")}
@@ -799,7 +794,7 @@ function Editor({ existing, assetId }) {
                       );
                     })}
                     {values.requiredParts.length > 0 && (
-                      <MutedText>{m("Use a positive whole number for Piece. Other units follow their configured precision.")}</MutedText>
+                      <MutedText>{m("Enter a whole number of 1 or more.")}</MutedText>
                     )}
                   </Section>
                 )}
@@ -922,21 +917,11 @@ function Editor({ existing, assetId }) {
               </Section>
             )}
             <EditorActions>
-              {review ? (
-                <PlanButton
-                  type="button"
-                  disabled={saving}
-                  onClick={() => setReview(false)}
-                >
-                  {m("Back")}
-                </PlanButton>
-              ) : (
-                <PlanLink to={back}>{m("Cancel")}</PlanLink>
-              )}
+              {!review && <PlanLink to={back} state={backState} onClick={onBack}>{m("Cancel")}</PlanLink>}
               <PlanButton
                 $primary
                 type="submit"
-                disabled={saving || options.loading || !preview.data}
+                disabled={saving || invalid || options.loading || !preview.data}
               >
                 <Check size={16} />
                 {m(
@@ -953,6 +938,15 @@ function Editor({ existing, assetId }) {
           </Stack>
         </Columns>
       </form>
+      {leave && (
+        <Modal title={m("Unsaved changes")} onClose={() => setLeave(false)}>
+          <p>{m("Your changes will be lost if you leave this plan.")}</p>
+          <Row>
+            <PlanButton type="button" onClick={() => setLeave(false)}>{m(review ? "Stay on review" : "Keep editing")}</PlanButton>
+            <PlanButton type="button" $primary onClick={goBack}>{m("Discard and leave")}</PlanButton>
+          </Row>
+        </Modal>
+      )}
     </PlanPage>
   );
 }

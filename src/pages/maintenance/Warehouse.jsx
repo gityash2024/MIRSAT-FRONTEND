@@ -1,10 +1,11 @@
+import ManageWarehouseOptions from "./ManageWarehouseOptions";
 import ActionMenu from "./ActionMenu";
 import StockEvidence from "./StockEvidence";
 import { PrivateImage } from "./ProfileFields";
 import { SelectInput } from "./DesignSelect";
 import { useState, useRef } from "react";
 import PropTypes from "prop-types";
-import { Link, useParams, useLocation } from "react-router-dom";
+import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { Plus, ArrowLeft, RefreshCw, Download } from "lucide-react";
 import toast from "react-hot-toast";
 import { useTranslation } from "react-i18next";
@@ -183,7 +184,7 @@ function OperationDialog({
       onSubmit={async (values) => {
         const input = { ...values, part: part._id };
         if (type === "reorder")
-          await service.save("/warehouse/reorder-rules", input, "put");
+          await service.save("/warehouse/reorder-rules", input);
         else if (type === "adjustment") {
           delete input.notes;
           await service.save("/warehouse/adjustments", {
@@ -323,6 +324,27 @@ function WarehouseSelector({ warehouses, value, onChange, m }) {
   );
 }
 
+function HistoryFilters({ warehouses, warehouse, onWarehouse, filters, onChange, global = false }) {
+  const m = useCopy();
+  return (
+    <FilterBar as="div">
+      <input type="date" aria-label={m("Date")} value={filters.date || ""}
+        onChange={(event) => onChange("date", event.target.value)} />
+      <input type="search" aria-label={m("Search by user")} placeholder={m("Search by user")} value={filters.actorSearch || ""}
+        onChange={(event) => onChange("actorSearch", event.target.value)} />
+      {global && <input type="search" aria-label={m("Search spare parts")} placeholder={m("Search spare parts…")} value={filters.partSearch || ""}
+        onChange={(event) => onChange("partSearch", event.target.value)} />}
+      <SelectInput aria-label={m("Movement Type")} value={filters.type || ""} onChange={(event) => onChange("type", event.target.value)}>
+        <option value="">{m("All movements")}</option>
+        {["receipt", "reserve", "release", "issue", "return", "transfer", "adjustment"].map((type) => (
+          <option key={type} value={type}>{m(readable(type))}</option>
+        ))}
+      </SelectInput>
+      {(global || warehouses.length > 1) && <WarehouseSelector warehouses={warehouses} value={warehouse} m={m} onChange={onWarehouse} />}
+    </FilterBar>
+  );
+}
+
 export default function WarehousePage() {
   const m = useCopy();
   const { browse, manage, user } = useMaintenanceAccess("warehouse");
@@ -334,6 +356,11 @@ export default function WarehousePage() {
   const [warehouseFilter, setWarehouseFilter] = useState("");
   const [stockStatus, setStockStatus] = useState("");
   const [movementWarehouse, setMovementWarehouse] = useState("");
+  const [historyFilters, setHistoryFilters] = useState({});
+  const changeHistory = (key, value) => {
+    setHistoryFilters((previous) => ({ ...previous, [key]: value }));
+    setPage(1);
+  };
   const [movementPart, setMovementPart] = useState("");
   const inventoryFilters = { search: query, warehouse: warehouseFilter, stockStatus };
   const partLookup = useResource(
@@ -362,7 +389,7 @@ export default function WarehousePage() {
   );
   const movements = useResource(
     "/warehouse/movements",
-    { page, warehouse: movementWarehouse, part: movementPart },
+    { page, warehouse: movementWarehouse, part: movementPart, ...historyFilters },
     browse && tab === "movements",
   );
   const adjustments = useResource(
@@ -408,7 +435,7 @@ export default function WarehousePage() {
           <Button
             onClick={() => {
               if (tab !== "movements") return setDialog({ type: "inventoryExport" });
-              const params = new URLSearchParams({ resource: "movements", ...(movementWarehouse && { warehouse: movementWarehouse }), ...(movementPart && { part: movementPart }) });
+              const params = new URLSearchParams({ resource: "movements", ...historyFilters, ...(movementWarehouse && { warehouse: movementWarehouse }), ...(movementPart && { part: movementPart }) });
               service.download(`/warehouse/export?${params}`, "mirsat-stock-movements.csv")
                 .catch((error) => toast.error(maintenanceError(error)));
             }}
@@ -440,6 +467,7 @@ export default function WarehousePage() {
         ].map(([label, value, tone, status]) => (
           <Stat key={label} $tone={tone} as="button" type="button"
             style={{ textAlign: "start", font: "inherit", border: 0, cursor: "pointer" }}
+            aria-pressed={tab === "inventory" && stockStatus === status}
             onClick={() => { setTab("inventory"); setPage(1); setSearch(""); setQuery(""); setWarehouseFilter(""); setStockStatus(status); }}
           >
             <strong>{value ?? "—"}</strong>
@@ -541,17 +569,21 @@ export default function WarehousePage() {
           {manage && warehouseFilter && (
             <>
               <Button onClick={() => setDialog({ type: "warehouse", warehouse: warehouses.data?.data?.find((row) => row._id === warehouseFilter) })}>{m("Edit Warehouse")}</Button>
-              <Button onClick={() => setDialog({ type: "storageLocation", warehouse: warehouseFilter })}>{m("Add Storage Location")}</Button>
+              <Button onClick={() => setDialog({ type: "storageLocation", warehouse: warehouseFilter })}>{m("Manage Storage Locations")}</Button>
             </>
           )}
         </Actions></Panel>
       )}
       {tab === "movements" && (
-        <FilterBar as="div">
-          <WarehouseSelector warehouses={warehouses.data?.data || []} value={movementWarehouse} m={m}
-            onChange={(value) => { setMovementWarehouse(value); setPage(1); }} />
+        <>
+          <HistoryFilters global warehouses={warehouses.data?.data || []} warehouse={movementWarehouse}
+            onWarehouse={(value) => { setMovementWarehouse(value); setPage(1); }}
+            filters={historyFilters} onChange={(key, value) => {
+              if (key === "partSearch") setMovementPart("");
+              changeHistory(key, value);
+            }} />
           {movementPart && <Button onClick={() => { setMovementPart(""); setPage(1); }}>{m("Clear Part Filter")}</Button>}
-        </FilterBar>
+        </>
       )}
       {tab === "reorder" && (
         <Panel>
@@ -690,8 +722,8 @@ export default function WarehousePage() {
                         ) : (
                           <Button onClick={() => {
                             setMovementPart(balance.part?._id || ""); setMovementWarehouse(balance.warehouse?._id || "");
-                            setTab("movements"); setPage(1);
-                          }}>{m("Movement History")}</Button>
+                            setTab("movements"); setHistoryFilters({}); setPage(1);
+                          }} style={{ whiteSpace: "nowrap", minHeight: 32, padding: "4px 10px" }}>{m("History")}</Button>
                         )}
                       </td>
                     </tr>
@@ -800,11 +832,8 @@ export default function WarehousePage() {
       )}
       {dialog?.type === "inventoryExport" && <InventoryExport filters={inventoryFilters} onClose={() => setDialog(null)} />}
       {dialog?.type === "storageLocation" && manage && (
-        <FormDialog title="Add Storage Location" fields={[{ name: "name", label: "Storage Location", required: true, maxLength: 200 }]}
-          onClose={() => setDialog(null)} onSubmit={async (values) => {
-            await service.save(`/warehouse/warehouses/${dialog.warehouse}/locations`, values);
-            refresh();
-          }} />
+        <ManageWarehouseOptions title="Manage Storage Locations" warehouse={dialog.warehouse}
+          onClose={() => setDialog(null)} onChanged={refresh} />
       )}
       {dialog?.type === "savedRule" && <ReorderRuleDialog part={dialog.part} rule={dialog.rule} manage={manage}
         onClose={() => setDialog(null)} onSaved={refresh} />}
@@ -889,7 +918,7 @@ export default function WarehousePage() {
           ]}
           onClose={() => setDialog(null)}
           onSubmit={async (values) => {
-            await service.save("/warehouse/reorder-rules", values, "put");
+            await service.save("/warehouse/reorder-rules", values);
             refresh();
           }}
           submitLabel="Save Rule"
@@ -921,26 +950,49 @@ function LocationBalances({ balance }) {
 export function StockEventDetails({ id, kind = "movements", onClose, onSaved }) {
   const m = useCopy();
   const { manage } = useMaintenanceAccess("warehouse");
+  const navigate = useNavigate();
   const [reverse, setReverse] = useState(false);
+  const [outcome, setOutcome] = useState(null);
   const [linked, setLinked] = useState(null);
   const activeId = linked || id;
   const resource = useResource(`/warehouse/${kind}/${activeId}`);
   const row = resource.data?.data;
-  if (reverse) return (
-    <FormDialog title="Reverse Transfer" fields={[{ name: "reason", label: "Reason", type: "textarea", required: true }]}
-      onClose={() => setReverse(false)} submitLabel="Reverse Transfer" onSubmit={async (values) => {
-        await service.save(`/warehouse/movements/${id}/reverse`, values);
-        onSaved?.();
-        onClose();
-      }}>
-      <p>{row.destination?.name} → {row.warehouse?.name}: {row.quantity} {row.part?.unit}</p>
-      <Definition>
-        {row.reversalImpact.map(({ warehouse, before, after }) => (
-          <div key={warehouse}><dt>{warehouse}</dt><dd>{before} → {after} {row.part?.unit}</dd></div>
-        ))}
-      </Definition>
-      <p>{m("The original movement will be retained and linked to the reversal.")}</p>
-    </FormDialog>
+  const finish = () => {
+    onSaved?.();
+    onClose();
+    navigate(`/spare-parts/${row.part._id}`);
+  };
+  if (outcome?.data) return (
+    <Modal title={m("Transfer reversed")} onClose={finish}>
+      <p>{outcome.data.quantity} {row.part?.unit} · {outcome.data._id}</p>
+      <Actions style={{ justifyContent: "flex-end" }}><Button onClick={finish} $primary>{m("Back to Part")}</Button></Actions>
+    </Modal>
+  );
+  if (reverse && row?.reversalImpact) return (
+    <>
+      <FormDialog centered title="Reverse Transfer" fields={[{ name: "reason", label: "Reason", type: "textarea", required: true, wide: true, maxLength: 2000 }]}
+        onClose={() => setReverse(false)} submitLabel="Reverse Transfer" submitDisabled={row.reversalBlocked}
+        onSubmit={async (values) => {
+          try {
+            setOutcome(await service.save(`/warehouse/movements/${id}/reverse`, values));
+          } catch (err) {
+            setOutcome({ error: maintenanceError(err) });
+            throw err;
+          }
+        }}>
+        <p>{row.destination?.name} → {row.warehouse?.name}: {row.quantity} {row.part?.unit}</p>
+        {row.reversalBlocked && <ErrorBox role="alert">{m("Insufficient available stock to reverse this transfer")}</ErrorBox>}
+        <Definition>
+          {row.reversalImpact.map(({ warehouse, before, after }) => (
+            <div key={warehouse}><dt>{warehouse}</dt><dd>{before} → {after ?? "—"} {row.part?.unit}</dd></div>
+          ))}
+        </Definition>
+      </FormDialog>
+      {outcome?.error && <Modal title={m("Reverse Transfer failed")} onClose={() => setOutcome(null)}>
+        <ErrorBox role="alert">{outcome.error}</ErrorBox>
+        <Actions style={{ justifyContent: "flex-end" }}><Button onClick={() => setOutcome(null)}>{m("Close")}</Button></Actions>
+      </Modal>}
+    </>
   );
   return (
     <Modal title={m(kind === "adjustments" ? "Stock Adjustment Details" : "Movement Details")} onClose={onClose} wide>
@@ -954,22 +1006,23 @@ export function StockEventDetails({ id, kind = "movements", onClose, onSaved }) 
                 ["Quantity", `${row.quantity} ${row.part?.unit || ""}`], ["Reference", row.reference],
                 ["Reason", row.reason], ["Explanation", row.reasonExplanation], ["Notes", row.notes],
                 ["Date", formatDate(row.createdAt, true)], ["By", row.actor?.name || row.requestedBy?.name],
-                ["Status", row.status && m(readable(row.status))], ["Decided By", row.decidedBy?.name],
+                ["Status", row.reversal ? m("Reversed") : row.status && m(readable(row.status))], ["Decided By", row.decidedBy?.name],
                 ["Decision Date", row.decidedAt && formatDate(row.decidedAt, true)], ["Decision Notes", row.decisionNotes],
                 ["Work Order", row.task?._id && <TextLink to={`/tasks/${row.task._id}`}>{row.task.title}</TextLink>],
-                ["Original Movement", row.reversalOf && <Button onClick={() => setLinked(row.reversalOf)}>{m("View Details")}</Button>],
-                ["Reversal", !linked && row.reversal?._id && <Button onClick={() => setLinked(row.reversal._id)}>{m("View Details")}</Button>],
+                ["Reservation", row.type === "release" && row.reservation ? row.reservation : undefined],
               ].filter(([, value]) => value !== undefined && value !== null && value !== "").map(([label, value]) => (
                 <div key={label}><dt>{m(label)}</dt><dd>{value}</dd></div>
               ))}
             </Definition>
-            {row.attachmentCount > 0 ? (
-              <Actions><Muted>{row.attachmentCount} {m("Attachments")}</Muted><StockEvidence id={activeId} kind={kind} /></Actions>
-            ) : <Muted>{m("No attachments")}</Muted>}
-            {manage && !linked && row.reversalImpact && (
-              <Button onClick={() => setReverse(true)}>{m("Reverse Transfer")}</Button>
-            )}
-            {linked && <Button onClick={() => setLinked(null)}>{m("Back")}</Button>}
+            <StockEvidence key={activeId} id={activeId} kind={kind} inline count={row.attachmentCount} />
+            <Actions style={{ justifyContent: "flex-end", marginTop: 16 }}>
+              {row.reversalOf && <Button onClick={() => setLinked(row.reversalOf)}>{m("View Original Movement")}</Button>}
+              {row.reversal?._id && <Button onClick={() => setLinked(row.reversal._id)}>{m("View Reversal")}</Button>}
+              {manage && !linked && row.reversalImpact && (
+                <Button onClick={() => setReverse(true)}>{m("Reverse Transfer")}</Button>
+              )}
+              {linked && <Button onClick={() => setLinked(null)}>{m("Back")}</Button>}
+            </Actions>
           </>
         )}
       </ResourceState>
@@ -982,7 +1035,7 @@ function MovementTable({ rows, onChanged }) {
   const [detail, setDetail] = useState(null);
   return (
     <>
-    <TableWrap>
+    <TableWrap $centered>
       <table>
         <thead>
           <tr>
@@ -1005,9 +1058,9 @@ function MovementTable({ rows, onChanged }) {
         <tbody>
           {rows.map((row) => (
             <tr key={row._id}>
-              <td>{formatDate(row.createdAt)}</td>
+              <td>{formatDate(row.movementDate || row.createdAt)}</td>
               <td>
-                <Badge $status={row.type}>{m(readable(row.type))}</Badge>
+                <Badge $status="in_progress">{m(readable(row.type))}</Badge>
               </td>
               <td>{row.part?.name || "—"}</td>
               <td>{row.warehouse?.name || "—"}</td>
@@ -1022,7 +1075,7 @@ function MovementTable({ rows, onChanged }) {
               <td>{row.actor?.name || "—"}</td>
               <td>{row.attachmentCount || "—"}</td>
               <td>
-                <Button onClick={() => setDetail(row._id)}>{m("View Details")}</Button>
+                <Button style={{ whiteSpace: "nowrap", minHeight: 32, padding: "4px 10px" }} onClick={() => setDetail(row._id)}>{m("View")}</Button>
               </td>
             </tr>
           ))}
@@ -1037,6 +1090,7 @@ export function SparePartDetail() {
   const { id } = useParams();
   const m = useCopy();
   const location = useLocation();
+  const navigate = useNavigate();
   const { browse, manage, user } = useMaintenanceAccess("warehouse");
   const fromAsset = location.state?.fromAsset;
   const backToAsset = fromAsset?.tab === "parts" && /^\/assets\/[^/?#]+(?:\/equipment\/[^/?#]+)?$/.test(fromAsset.path);
@@ -1044,16 +1098,22 @@ export function SparePartDetail() {
   const [dialog, setDialog] = useState(null);
   const [page, setPage] = useState(1);
   const [movementWarehouse, setMovementWarehouse] = useState("");
+  const [historyFilters, setHistoryFilters] = useState({});
+  const changeHistory = (key, value) => {
+    setHistoryFilters((previous) => ({ ...previous, [key]: value }));
+    setPage(1);
+  };
   const resource = useResource(`/warehouse/parts/${id}`, {}, browse);
   const warehouses = useResource(
     "/warehouse/warehouses",
     { limit: 100 },
     browse,
   );
+  const movementWarehouses = useResource(`/warehouse/parts/${id}/movement-warehouses`, {}, browse && tab === "movements");
   const movements = useResource(
     "/warehouse/movements",
-    { part: id, page, warehouse: movementWarehouse },
-    browse,
+    { part: id, page, warehouse: movementWarehouse, ...historyFilters },
+    browse && tab === "movements",
   );
   const issues = useResource(
     "/warehouse/movements",
@@ -1061,11 +1121,13 @@ export function SparePartDetail() {
     browse,
   );
   const [assets, setAssets] = useState([]);
+  const [assetOutcome, setAssetOutcome] = useState(null);
   const data = resource.data?.data;
   const part = data?.part;
   const refresh = () => {
     resource.reload();
     movements.reload();
+    movementWarehouses.reload();
     issues.reload();
   };
   if (!browse) return <ErrorView />;
@@ -1286,7 +1348,7 @@ export function SparePartDetail() {
                           </td>
                           <td><LocationBalances balance={row} /></td>
                           <td>{formatDate(row.lastBalanceMovementAt, true)}</td>
-                          <td><Button onClick={() => { setMovementWarehouse(row.warehouse?._id || ""); setPage(1); setTab("movements"); }}>{m("Movement History")}</Button></td>
+                          <td><Button onClick={() => { setMovementWarehouse(row.warehouse?._id || ""); setPage(1); setHistoryFilters({}); setTab("movements"); }} style={{ whiteSpace: "nowrap", minHeight: 32, padding: "4px 10px" }}>{m("History")}</Button></td>
                         </tr>
                       ))}
                     </tbody>
@@ -1297,8 +1359,9 @@ export function SparePartDetail() {
             {tab === "movements" && (
               <Panel>
                 <h2>{m("Movement History")}</h2>
-                <WarehouseSelector warehouses={warehouses.data?.data || []} value={movementWarehouse} m={m}
-                  onChange={(value) => { setMovementWarehouse(value); setPage(1); }} />
+                <HistoryFilters warehouses={movementWarehouses.data?.data || []} warehouse={movementWarehouse}
+                  onWarehouse={(value) => { setMovementWarehouse(value); setPage(1); }}
+                  filters={historyFilters} onChange={changeHistory} />
                 <ResourceState
                   resource={movements}
                   empty={!movements.data?.data?.length}
@@ -1357,40 +1420,36 @@ export function SparePartDetail() {
             )}
             {tab === "assets" && (
               <Panel>
-                <h2>{m("Compatible Assets")}</h2>
-                <p>
-                  {part.compatibleAssets.length} {m("linked assets")}
-                </p>
-                {(data.compatibleAssets || []).map((asset) => (
-                  <p key={asset._id}>
-                    <TextLink to={`/assets/${asset._id}`}>
-                      {asset.displayName}
-                    </TextLink>
-                    <small style={{ display: "block" }}>
-                      {asset.uniqueId} · {asset.type}
-                    </small>
-                    {manage && canManageMaintenance(user, "assets") && part.compatibleAssets.includes(asset._id) && (
-                      <ActionMenu label={`${m("Actions")} ${asset.displayName}`} items={[
-                        { label: m("Unlink"), onClick: () => setDialog({ type: "unlinkAsset", asset }) },
-                      ]} />
-                    )}
-                  </p>
-                ))}
-                {canManageMaintenance(user, "assets") && (
-                  <Button
-                    onClick={async () => {
+                <Actions style={{ justifyContent: "space-between" }}>
+                  <h2>{m("Compatible Assets")}</h2>
+                  {manage && canManageMaintenance(user, "assets") && (
+                    <Button type="button" $primary onClick={async () => {
                       try {
                         const response = await api.get("/assets/dropdown");
                         setAssets(response.data.data || []);
                         setDialog({ type: "linkAsset" });
                       } catch (error) {
-                        toast.error(maintenanceError(error));
+                        setAssetOutcome({ title: "Unable to load assets", message: maintenanceError(error) });
                       }
-                    }}
-                  >
-                    {m("Link Asset")}
-                  </Button>
-                )}
+                    }}>{m("Link Asset")}</Button>
+                  )}
+                </Actions>
+                {data.compatibleAssets?.length ? (
+                  <TableWrap $centered>
+                    <table>
+                      <thead><tr>{["Asset Name", "Asset ID", "Asset Type", "Actions"].map((name) => <th key={name}>{m(name)}</th>)}</tr></thead>
+                      <tbody>{data.compatibleAssets.map((asset) => (
+                        <tr key={asset._id}>
+                          <td>{asset.displayName}</td><td>{asset.uniqueId}</td><td>{asset.type}</td>
+                          <td><ActionMenu compact label={`${m("Actions")} ${asset.displayName}`} items={[
+                            { label: m("View"), onClick: () => navigate(`/assets/${asset._id}`) },
+                            manage && canManageMaintenance(user, "assets") && { label: m("Unlink"), onClick: () => setDialog({ type: "unlinkAsset", asset }) },
+                          ]} /></td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </TableWrap>
+                ) : <Muted>{m("No compatible assets linked")}</Muted>}
               </Panel>
             )}
           </>
@@ -1417,12 +1476,19 @@ export function SparePartDetail() {
       )}
       {dialog?.type === "unlinkAsset" && manage && canManageMaintenance(user, "assets") && (
         <FormDialog
+          centered
           title="Unlink asset"
           fields={[]}
           submitLabel="Unlink"
           onClose={() => setDialog(null)}
           onSubmit={async () => {
-            await service.save(`/warehouse/parts/${id}/asset-links/${dialog.asset._id}`, undefined, "delete");
+            try {
+              await service.save(`/warehouse/parts/${id}/asset-links/${dialog.asset._id}`, undefined, "delete");
+            } catch (err) {
+              setAssetOutcome({ title: "Compatible asset could not be unlinked", message: maintenanceError(err) });
+              throw err;
+            }
+            setAssetOutcome({ title: "Asset unlinked" });
             refresh();
           }}
         >
@@ -1432,25 +1498,35 @@ export function SparePartDetail() {
       )}
       {dialog?.type === "linkAsset" && (
         <FormDialog
+          centered
           title="Link Asset"
           fields={[
             {
               name: "asset",
               label: "Asset",
               required: true,
-              options: optionsFrom(assets, "displayName"),
+              searchable: true,
+              options: assets.filter((asset) => !part.compatibleAssets?.includes(asset._id || asset.id))
+                .map((asset) => ({ value: asset._id || asset.id, label: `${asset.displayName} · ${asset.uniqueId}` })),
             },
           ]}
           onClose={() => setDialog(null)}
           onSubmit={async (values) => {
-            await service.save(
-              `/warehouse/parts/${id}/asset-links`,
-              { asset: values.asset },
-            );
+            try {
+              await service.save(`/warehouse/parts/${id}/asset-links`, { asset: values.asset });
+            } catch (err) {
+              setAssetOutcome({ title: "Compatible asset could not be linked", message: maintenanceError(err) });
+              throw err;
+            }
+            setAssetOutcome({ title: "Asset linked" });
             refresh();
           }}
         />
       )}
+      {assetOutcome && <Modal title={m(assetOutcome.title)} onClose={() => setAssetOutcome(null)}>
+        {assetOutcome.message && <ErrorBox role="alert">{assetOutcome.message}</ErrorBox>}
+        <Actions style={{ justifyContent: "flex-end" }}><Button type="button" onClick={() => setAssetOutcome(null)}>{m("Close")}</Button></Actions>
+      </Modal>}
       {dialog && operationLabels[dialog.type] && part && (
         <OperationDialog
           type={dialog.type}

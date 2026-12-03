@@ -588,6 +588,7 @@ export function CreateAsset({ initial, editId } = {}) {
     setValues((old) => ({ ...old, [name]: value }));
     if (name === "uniqueId") setUniqueIdError("");
   };
+  const invalid = ["uniqueId", "displayName", "type", "city", "location"].some((name) => !values[name]?.trim());
   if (!manage)
     return (
       <ErrorBox>{m("Access to this module has not been granted")}</ErrorBox>
@@ -617,7 +618,7 @@ export function CreateAsset({ initial, editId } = {}) {
           data-agent-form="assets.form"
           onSubmit={async (event) => {
             event.preventDefault();
-            if (busy) return;
+            if (busy || invalid) return;
             setBusy(true);
             setError("");
             setUniqueIdError("");
@@ -877,7 +878,7 @@ export function CreateAsset({ initial, editId } = {}) {
               data-agent-action="assets.submit"
               type="submit"
               $primary
-              disabled={busy}
+              disabled={busy || invalid}
             >
               {m(busy ? "Saving…" : editing ? "Save Changes" : "Save Asset")}
             </Button>

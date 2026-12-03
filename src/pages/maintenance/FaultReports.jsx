@@ -668,6 +668,11 @@ export function CreateFaultReport() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const assets = lookups.data?.data?.assets || [];
+  const invalid = !savedId && (
+    ["title", "asset", "faultType", "location", "description", "severity", "priority"].some((name) => !values[name]?.trim()) ||
+    (values.faultType === "Other" && !values.faultTypeOther.trim()) ||
+    (values.location === "Other" && !values.locationOther.trim())
+  );
   const locations = ["Engine Room", "Bridge", "Deck"];
   const change = (key, value) => setValues((old) => ({ ...old, [key]: value }));
   if (!browse)
@@ -694,7 +699,7 @@ export function CreateFaultReport() {
         <form
           onSubmit={async (event) => {
             event.preventDefault();
-            if (busy) return;
+            if (busy || invalid) return;
             setBusy(true);
             setError("");
             try {
@@ -867,7 +872,7 @@ export function CreateFaultReport() {
             <Button
               $primary
               type="submit"
-              disabled={busy}
+              disabled={busy || invalid}
               style={{ minWidth: 210, minHeight: 54 }}
             >
               {m(

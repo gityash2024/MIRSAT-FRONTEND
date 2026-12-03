@@ -263,6 +263,12 @@ export const PlanButton = styled.button`
     opacity: 0.55;
     cursor: default;
   }
+  &[type="submit"]:disabled {
+    background: #e2e8f0;
+    border-color: #e2e8f0;
+    color: #596477;
+    opacity: 1;
+  }
 `;
 export const PlanLink = styled(PlanButton).attrs({ as: Link })``;
 export const FieldLabel = styled.label`

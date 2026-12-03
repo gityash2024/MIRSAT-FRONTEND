@@ -1,8 +1,11 @@
+import ManageWarehouseOptions from "./ManageWarehouseOptions";
 import { readSelectedTimezone } from "../../utils/selectedTimezone";
+import { maintenanceTone } from "../../theme/maintenancePalette";
 import { useRef, useState } from "react";
 import { Link, useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowDown, CheckCircle } from "lucide-react";
 import PropTypes from "prop-types";
+import styled from "styled-components";
 import {
   maintenanceService as service,
   maintenanceError,
@@ -73,6 +76,63 @@ const remaining = (row) => row.remaining ?? roundStock(row.quantity - row.issued
 const reservationNumber = (row) => row.number || `RES-${row._id.slice(-8).toUpperCase()}`;
 const realLocation = (id) => id && id !== "unassigned" ? id : undefined;
 
+const StockPreview = styled.div`
+  background: var(--color-offwhite);
+  border: 1px solid var(--color-gray-light);
+  border-radius: 8px;
+  padding: 12px 14px;
+  strong {
+    display: block;
+    font-size: 20px;
+    margin-block: 4px;
+  }
+  &[data-after] {
+    background: ${maintenanceTone("blue").background};
+    color: ${maintenanceTone("blue").text};
+  }
+  html[data-theme="dark"] &[data-after] {
+    background: ${maintenanceTone("blue", "dark").background};
+    color: ${maintenanceTone("blue", "dark").text};
+  }
+`;
+const ImpactPanel = styled(Panel)`
+  margin-bottom: 10px;
+  > p:last-child { margin-bottom: 0; }
+`;
+const ConfirmActions = styled(Actions)`
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+`;
+const ImpactArrow = styled(ArrowDown)`
+  display: block;
+  margin: 5px auto;
+  color: var(--color-navy);
+`;
+
+function StockPreviewPair({ warehouse, before, after, afterLabel, unit }) {
+  const m = useCopy();
+  const stock = (balance) => balance && (
+    <Muted>
+      {roundStock(balance.onHand - balance.reserved)} {m("available")} · {balance.reserved} {m("reserved")}
+    </Muted>
+  );
+  return (
+    <>
+      <StockPreview>
+        <Muted>{warehouse} · {m("Current stock")}</Muted>
+        <strong>{before.onHand} {unit}</strong>
+        {stock(before)}
+      </StockPreview>
+      <ImpactArrow size={20} aria-hidden="true" />
+      <StockPreview data-after="">
+        <Muted>{afterLabel}</Muted>
+        <strong>{after ? `${after.onHand} ${unit}` : "—"}</strong>
+        {stock(after)}
+      </StockPreview>
+    </>
+  );
+}
+
 export default function StockMovement() {
   const { id, operation } = useParams();
   const { browse, manage } = useMaintenanceAccess("warehouse");
@@ -102,11 +162,10 @@ function MovementForm({ data, type }) {
   const taskId = canManageMaintenance(user, "tasks") ? params.get("workOrder") : null;
   const directIssue = Boolean(taskId && type === "issue");
   const part = data.part;
-  const precision = /^(piece|pcs?)$/i.test(part.unit?.trim() || "") ? 0 : part.unitPrecision ?? 4;
   const warehouses = useResource("/warehouse/warehouses", { limit: 100 });
   const issues = useResource(
-    "/warehouse/movements",
-    { part: part._id, type: "issue", limit: 100 },
+    `/warehouse/parts/${part._id}/returnable-issues`,
+    { limit: 100 },
     type === "return",
   );
   const tasks = useResource(
@@ -115,7 +174,8 @@ function MovementForm({ data, type }) {
     type === "reserve" && canManageMaintenance(user, "tasks"),
     true,
   );
-  const key = useRef(crypto.randomUUID());
+  const request = useRef({ payload: "", key: crypto.randomUUID() });
+  const formRef = useRef(null);
   const submitted = useRef(null);
   const [saved, setSaved] = useState(null),
     [busy, setBusy] = useState(false),
@@ -140,6 +200,7 @@ function MovementForm({ data, type }) {
     sourceIssue: "",
     task: taskId || "",
   });
+  const [manageLocation, setManageLocation] = useState("");
   const [fullRelease, setFullRelease] = useState(false);
   const [viewReservation, setViewReservation] = useState(false);
   const sourceLocations = useResource(
@@ -161,9 +222,10 @@ function MovementForm({ data, type }) {
         ...(old.destination === value && { destination: "", destinationLocation: "" }),
       }),
       ...(name === "destination" && { destinationLocation: "" }),
+      ...(name === "reason" && { reasonExplanation: "" }),
       ...(name === "reservation" && {
         quantity: type === "issue" && reservation
-          ? String(remaining(reservation)) : "",
+          ? String(Math.floor(remaining(reservation)) || "") : "",
       }),
     }));
   };
@@ -193,11 +255,54 @@ function MovementForm({ data, type }) {
   const exceedsReservation = reservationRemaining !== undefined && amount > reservationRemaining;
   const invalidStock = futureOnHand < 0 || futureReserved < 0 || available < 0 ||
     roundStock(locationBalance.onHand + delta - locationBalance.reserved - reservedDelta) < 0;
-  const invalid = exceedsReservation || invalidStock;
+  const original = issues.data?.data?.find((issue) => issue._id === values.sourceIssue);
+  const exceedsIssue = type === "return" && original && amount > original.remaining;
+  const min = type === "adjustment" ? 0 : 1;
+  const invalidQuantity = !fullRelease && (
+    !/^\d+$/.test(String(values.quantity)) || amount < min || amount > 1e9
+  );
+  const reasonRequired = ["reserve", "release", "adjustment"].includes(type);
+  const missing = !values.warehouse || !values.movementDate ||
+    (reservationRequired && !selectedReservation) ||
+    (type === "transfer" && (!values.destination || !values.destinationLocation)) ||
+    (type === "return" && !original) ||
+    (type === "issue" && !values.recipient.trim()) ||
+    (reasonRequired && (!values.reason || (values.reason === "Other" && !values.reasonExplanation.trim())));
+  const quantityError = invalidQuantity
+    ? m(min === 0 ? "Enter a nonnegative whole number." : "Enter a whole number of 1 or more.")
+    : exceedsReservation ? m("Quantity exceeds the remaining reservation")
+      : exceedsIssue ? m("Quantity exceeds the remaining returnable stock")
+        : invalidStock ? m("Insufficient available stock") : "";
+  const sourceOptions = [
+    { _id: "unassigned", name: m("Unassigned location") },
+    ...(sourceLocations.data?.data || []),
+  ].map(({ _id, name }) => {
+    const row = _id === "unassigned" ? balance.unassigned || balance :
+      balance.locations?.find((entry) => String(entry.location) === _id);
+    const stock = roundStock((row?.onHand || 0) - (row?.reserved || 0));
+    return { value: _id, label: `${name} · ${stock} ${part.unit}`, stock };
+  }).filter((option) => type !== "reserve" || option.stock >= 1);
+  const destinationOptions = [
+    { value: "unassigned", label: m("Unassigned location") },
+    ...optionsFrom(destinationLocations.data?.data),
+  ];
+  const validLocations = (reservationRequired || sourceOptions.some(({ value }) => value === values.location)) &&
+    (type !== "transfer" || destinationOptions.some(({ value }) => value === values.destinationLocation));
+  const invalid = Boolean(missing || !validLocations || quantityError || (type === "adjustment" && delta === 0));
+  const showPreview = Boolean(String(values.quantity) !== "" && !quantityError &&
+    values.warehouse && (!reservationRequired || selectedReservation) &&
+    validLocations && (type !== "return" || original));
+
   const sourceLabel = warehouses.data?.data?.find((row) => row._id === values.warehouse)?.name;
   const destinationLabel = warehouses.data?.data?.find((row) => row._id === values.destination)?.name;
   const partPath = `/spare-parts/${part._id}`;
   const returnPath = taskId ? `/tasks/${taskId}` : partPath;
+  const complete = () => {
+    const movement = submitted.current;
+    navigate(returnPath, directIssue ? { state: { stockMovement: {
+      id: movement._id, quantity: movement.quantity, unit: part.unit,
+    } } } : undefined);
+  };
   const headerBalance = saved?.result || balance;
   const destinationBalance = data.balances.find(
     (row) => row.warehouse?._id === values.destination,
@@ -206,6 +311,7 @@ function MovementForm({ data, type }) {
     <Field
       key={name}
       field={{ name, label, ...config }}
+      error={name === "quantity" && values.quantity !== "" ? quantityError : undefined}
       value={values[name]}
       onChange={(value) => change(name, value)}
     />
@@ -220,14 +326,19 @@ function MovementForm({ data, type }) {
       value: row._id,
       label: `${reservationNumber(row)} · ${formatDate(row.createdAt)} · ${row.task?.title || row.reason || row.reference || "—"}`,
     }));
+  const dismissError = () => {
+    setError("");
+    if (!submitted.current)
+      requestAnimationFrame(() => formRef.current?.elements.quantity?.focus({ preventScroll: true }));
+  };
   const submitActions = (
-        <Actions>
+        <ConfirmActions>
           <Button as={Link} to={returnPath}>{m("Cancel")}</Button>
           <Button type="submit" $primary disabled={busy || (!submitted.current && invalid)}>
             {m(busy ? "Saving…" : submitted.current ? "Retry attachment upload" :
               type === "adjustment" ? "Submit for authorization" : type === "issue" ? "Issue Stock" : "Confirm")}
           </Button>
-        </Actions>
+        </ConfirmActions>
   );
   return (
     <Page>
@@ -243,27 +354,6 @@ function MovementForm({ data, type }) {
           </p>
         </div>
       </Header>
-      {saved && (
-        <Panel
-          role="status"
-          style={{ background: "#e3f7ef", borderColor: "#a7d9c2" }}
-        >
-          <Actions>
-            <CheckCircle color="#287a5a" />
-            <h2 style={{ margin: 0 }}>{m(confirmations[type])}</h2>
-          </Actions>
-          <p style={{ margin: "12px 0" }}>
-            {type === "adjustment"
-              ? m(
-                  "Stock changes only after another permitted manager or administrator approves.",
-                )
-              : m("This movement is available in Movement History.")}
-          </p>
-          <Button as={Link} to={`/spare-parts/${part._id}`}>
-            {m("Back to Part")}
-          </Button>
-        </Panel>
-      )}
       <Panel
         style={{ background: "#000048", color: "white", marginBottom: 30 }}
       >
@@ -309,25 +399,24 @@ function MovementForm({ data, type }) {
           </Actions>
         </Panel>
       )}
-      <form
+      <form ref={formRef}
         onSubmit={async (event) => {
           event.preventDefault();
-          if (busy || saved) return;
+          if (busy || saved || (!submitted.current && invalid)) return;
           setBusy(true);
           setError("");
           try {
             if (!submitted.current) {
+              const signature = JSON.stringify({ values, fullRelease });
+              if (request.current.payload && request.current.payload !== signature)
+                request.current.key = crypto.randomUUID();
+              request.current.payload = signature;
               const input = {
                 part: part._id,
                 warehouse: values.warehouse,
                 notes: values.notes,
-                idempotencyKey: key.current,
+                idempotencyKey: request.current.key,
               };
-              const digits = String(values.quantity).trim();
-              const pattern = precision === 0 ? /^\d+$/ : new RegExp(`^\\d+(?:\\.\\d{1,${precision}})?$`);
-              if (!fullRelease && (!pattern.test(digits) || (type !== "adjustment" && amount <= 0)))
-                throw new Error(m(precision === 0 ? "Piece quantities must be positive whole numbers" : "Enter a positive quantity within the allowed precision"));
-              if (invalid) throw new Error(m(exceedsReservation ? "Quantity exceeds the remaining reservation" : "Insufficient available stock"));
               let result;
               if (type === "adjustment") {
                 result = await service.save("/warehouse/adjustments", {
@@ -338,6 +427,7 @@ function MovementForm({ data, type }) {
                   referenceType: values.referenceType,
                   location: realLocation(values.location),
                   reason: values.reason,
+                  reasonExplanation: values.reasonExplanation || undefined,
                 });
               } else if (directIssue) {
                 result = await service.save(`/warehouse/work-orders/${taskId}/issue`, {
@@ -379,13 +469,6 @@ function MovementForm({ data, type }) {
                 `/warehouse/${type === "adjustment" ? "adjustments" : "movements"}/${submitted.current._id}/attachments`,
                 asFormData({ file }),
               );
-            if (type === "reserve" || directIssue) {
-              const movement = submitted.current;
-              navigate(returnPath, { state: { success: confirmations[type], stockMovement: {
-                id: movement._id, quantity: movement.quantity, unit: part.unit, available: movement.result?.available,
-              } } });
-              return;
-            }
             setSaved(submitted.current);
           } catch (err) {
             setError(maintenanceError(err));
@@ -414,7 +497,7 @@ function MovementForm({ data, type }) {
             >
               <FormGrid>
                 {field("warehouse", "Warehouse", {
-                  required: true,
+                  required: true, searchable: true,
                   options: optionsFrom(warehouses.data?.data),
                 })}
                 {reservationRequired ? (
@@ -422,18 +505,13 @@ function MovementForm({ data, type }) {
                     value={selectedReservation?.location?.name || selectedReservation?.storageLocation || m("Unassigned location")} />
                 ) : field("location", "Storage Location", {
                   required: true, searchable: true, disabled: !values.warehouse,
-                  options: [
-                    { value: "unassigned", label: `${m("Unassigned location")} · ${roundStock((balance.unassigned?.onHand ?? balance.onHand) - (balance.unassigned?.reserved ?? balance.reserved))} ${part.unit}` },
-                    ...(sourceLocations.data?.data || []).map(({ _id, name }) => {
-                      const row = balance.locations?.find((entry) => String(entry.location) === _id);
-                      return { value: _id, label: `${name} · ${roundStock((row?.onHand || 0) - (row?.reserved || 0))} ${part.unit}` };
-                    }),
-                  ],
+                  actions: [{ label: m("Manage Storage Locations"), onClick: () => setManageLocation(values.warehouse) }],
+                  options: sourceOptions,
                 })}
                 {type === "transfer" && (
                   <>
                     {field("destination", "Destination Warehouse", {
-                      required: true,
+                      required: true, searchable: true,
                       options: optionsFrom(
                         (warehouses.data?.data || []).filter(
                           (row) => row._id !== values.warehouse,
@@ -444,7 +522,8 @@ function MovementForm({ data, type }) {
                       "destinationLocation",
                       "Destination Storage Location",
                       { required: true, searchable: true, disabled: !values.destination,
-                        options: [{ value: "unassigned", label: m("Unassigned location") }, ...optionsFrom(destinationLocations.data?.data)] },
+                        actions: [{ label: m("Manage Storage Locations"), onClick: () => setManageLocation(values.destination) }],
+                        options: destinationOptions },
                     )}
                   </>
                 )}
@@ -464,23 +543,23 @@ function MovementForm({ data, type }) {
                 {type === "return" &&
                   field("sourceIssue", "Original Issue", {
                     required: true,
-                    wide: true,
+                    wide: true, searchable: true,
                     options: (issues.data?.data || [])
                       .map((row) => ({
                         value: row._id,
-                        label: `${row.reference || row._id.slice(-8)} · ${row.quantity} ${part.unit}`,
+                        label: [formatDate(row.movementDate || row.createdAt), row.recipient, row.reference || row._id.slice(-8), `${row.remaining} ${part.unit}`].filter(Boolean).join(" · "),
                       })),
                   })}
                 {field("quantity", quantityLabels[type], {
                   suffix: part.unit,
-                  inputMode: precision === 0 ? "numeric" : "decimal",
+                  whole: true, min, readOnly: fullRelease,
                   required: true,
                 })}
-                {type === "issue" && field("recipient", "Recipient", { required: true, maxLength: 200 })}
                 {field("movementDate", dates[type], {
                   type: "date",
                   required: true,
                 })}
+                {type === "issue" && field("recipient", "Recipient", { required: true, maxLength: 200 })}
                 {
                   <>
                     {field("referenceType", "Reference Type", {
@@ -503,13 +582,16 @@ function MovementForm({ data, type }) {
                     wide: true,
                     options: optionsFrom(tasks.data?.data, "title"),
                   })}
-                {type === "release" && field("reason", "Reason", {
+                {reasonRequired && field("reason", "Reason", {
                   required: true, wide: true,
-                  options: ["No longer needed", "Work order cancelled", "Reserved by mistake", "Other"],
+                  options: {
+                    reserve: ["Planned maintenance", "Corrective maintenance", "Other"],
+                    release: ["No longer needed", "Work order cancelled", "Reserved by mistake", "Other"],
+                    adjustment: ["Cycle Count", "Stock Count", "Other"],
+                  }[type],
                 })}
-                {type === "release" && values.reason === "Other" && field("reasonExplanation", "Explain the release reason", { required: true, type: "textarea", wide: true })}
-                {["reserve", "adjustment"].includes(type) && field("reason", type === "adjustment" ? "Adjustment Reason" : "Reason", {
-                  type: "textarea", wide: true, required: type === "adjustment" || !values.task,
+                {reasonRequired && values.reason === "Other" && field("reasonExplanation", "Specify reason", {
+                  required: true, type: "textarea", wide: true, maxLength: 2000,
                 })}
                 {field("notes", "Notes", { type: "textarea", wide: true })}
               </FormGrid>
@@ -528,68 +610,28 @@ function MovementForm({ data, type }) {
               </p>
             )}
           </Panel>
-          <Panel>
+          <div>
+          <ImpactPanel>
             <h2>{m("Stock Impact")}</h2>
             <p>{m("Preview before confirming")}</p>
-            <Panel style={{ background: "#f5f8fc", padding: 18 }}>
-              <Muted>{sourceLabel || m("Warehouse")} · {m("Current stock")}</Muted>
-              <h2 style={{ margin: "12px 0" }}>
-                {balance.onHand} {part.unit}
-              </h2>
-              <Muted>
-                {balance.onHand - balance.reserved} {m("available")} ·{" "}
-                {balance.reserved} {m("reserved")}
-              </Muted>
-            </Panel>
-            <ArrowDown
-              color="#1760dd"
-              style={{ display: "block", margin: "16px auto" }}
-            />
-            <Panel style={{ background: "#edf3ff", padding: 18 }}>
-              <Muted>
-                {m(
-                  type === "adjustment"
-                    ? "After authorization"
-                    : "After movement",
-                )}
-              </Muted>
-              <h2
-                style={{
-                  margin: "12px 0",
-                  color: invalid ? "#b54438" : "#1760dd",
-                }}
-              >
-                {futureOnHand} {part.unit}
-              </h2>
-              <Muted>
-                {available} {m("available")} · {futureReserved} {m("reserved")}
-              </Muted>
-            </Panel>
+            <StockPreviewPair warehouse={sourceLabel || m("Warehouse")} before={balance}
+              after={showPreview ? { onHand: futureOnHand, reserved: futureReserved } : null}
+              afterLabel={m(type === "adjustment" ? "After authorization" : "After movement")}
+              unit={part.unit} />
             {type === "transfer" && values.destination && (
-              <Panel style={{ background: "#edf3ff", padding: 18 }}>
-                <Muted>{destinationLabel || m("Destination Warehouse")}</Muted>
-                <p>{m("Current stock")}: {destinationBalance.onHand} {part.unit}</p>
-                <h2 style={{ margin: "12px 0" }}>
-                  {destinationBalance.onHand + amount} {part.unit}
-                </h2>
-                <Muted>
-                  {destinationBalance.onHand +
-                    amount -
-                    destinationBalance.reserved}{" "}
-                  {m("available")} · {destinationBalance.reserved}{" "}
-                  {m("reserved")}
-                </Muted>
-              </Panel>
-            )}
-            {invalid && (
-              <ErrorBox>{m(exceedsReservation ? "Quantity exceeds the remaining reservation" : "Insufficient available stock")}</ErrorBox>
+              <div style={{ marginBlockStart: 12 }}>
+                <StockPreviewPair warehouse={destinationLabel || m("Destination Warehouse")}
+                  before={destinationBalance} after={showPreview ? {
+                    onHand: roundStock(destinationBalance.onHand + amount), reserved: destinationBalance.reserved,
+                  } : null} afterLabel={m("After movement")} unit={part.unit} />
+              </div>
             )}
             <Actions style={{ justifyContent: "space-between" }}>
               <strong>{m("Stock health")}</strong>
               <Badge
-                $status={available <= balance.reorderPoint ? "high" : "current"}
+                $status={(showPreview ? available : balance.onHand - balance.reserved) <= balance.reorderPoint ? "high" : "current"}
               >
-                {m(available <= balance.reorderPoint ? "Low Stock" : "Healthy")}
+                {m((showPreview ? available : balance.onHand - balance.reserved) <= balance.reorderPoint ? "Low Stock" : "Healthy")}
               </Badge>
             </Actions>
             <p style={{ marginTop: 18 }}>
@@ -602,12 +644,34 @@ function MovementForm({ data, type }) {
                 )}
               </p>
             )}
-            {!saved && type === "issue" && submitActions}
-          </Panel>
+          </ImpactPanel>
+          {!saved && submitActions}
+          </div>
         </Grid>
-        {error && <ErrorBox role="alert">{error}</ErrorBox>}
-        {!saved && type !== "issue" && <Panel>{submitActions}</Panel>}
       </form>
+      {manageLocation && (
+        <ManageWarehouseOptions title="Manage Storage Locations" warehouse={manageLocation}
+          onClose={() => setManageLocation("")}
+          onChanged={() => { sourceLocations.reload(); destinationLocations.reload(); }} />
+      )}
+      {saved && (
+        <Modal title={m(confirmations[type])} onClose={complete} preserveScroll>
+          <Actions><CheckCircle color="#287a5a" /><strong>{saved.quantity} {part.unit}</strong></Actions>
+          <p>{m(type === "adjustment" ? "Stock changes only after another permitted manager or administrator approves." : "This movement is available in Movement History.")}</p>
+          <p>{type === "reserve" && saved.reservation ? reservationNumber({ _id: saved.reservation }) : saved._id}</p>
+          <Actions style={{ justifyContent: "flex-end" }}>
+            <Button type="button" $primary onClick={complete}>{m(directIssue ? "Back to Work Order" : "Back to Part")}</Button>
+          </Actions>
+        </Modal>
+      )}
+      {error && (
+        <Modal title={`${m(labels[type])} · ${m("Unable to save")}`} onClose={dismissError} preserveScroll>
+          <ErrorBox role="alert">{error}</ErrorBox>
+          <Actions style={{ justifyContent: "flex-end" }}>
+            <Button type="button" onClick={dismissError}>{m("Close")}</Button>
+          </Actions>
+        </Modal>
+      )}
       {viewReservation && selectedReservation && (
         <Modal title={reservationNumber(selectedReservation)} onClose={() => setViewReservation(false)}>
           <Definition>

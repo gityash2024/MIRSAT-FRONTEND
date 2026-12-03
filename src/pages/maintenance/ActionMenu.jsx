@@ -31,10 +31,11 @@ const Items = styled(MenuItems)`
     background: #edf3fc;
   }
 `;
-export default function ActionMenu({ label, items }) {
+export default function ActionMenu({ label, items, compact }) {
   return (
     <Menu>
-      <MenuButton as={Button} aria-label={label}>
+      <MenuButton as={Button} aria-label={label}
+        style={compact ? { border: 0, background: "transparent", minHeight: 32, padding: "4px 8px" } : undefined}>
         <MoreHorizontal />
       </MenuButton>
       <Items anchor="bottom end" portal modal={false}>
@@ -52,4 +53,5 @@ export default function ActionMenu({ label, items }) {
 ActionMenu.propTypes = {
   label: PropTypes.string.isRequired,
   items: PropTypes.array.isRequired,
+  compact: PropTypes.bool,
 };

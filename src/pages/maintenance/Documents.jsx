@@ -731,25 +731,20 @@ export function UploadDocument({ assetId, equipmentId, onClose, onSaved } = {}) 
   const change = (name, value) =>
     setValues((old) => ({ ...old, [name]: value }));
   const fields = lookups.data?.data || {};
+  const invalidUpload = !file || file.size > (fields.maxFileMb || 25) * 1024 * 1024 ||
+    ["title", "category", "documentType", "versionLabel", "language", "owner"].some((key) => !values[key]?.trim()) ||
+    (values.accessLevel === "restricted" && !values.authorizedUsers.length);
+
   if (!manage)
     return (
       <ErrorBox>{m("Access to this module has not been granted")}</ErrorBox>
     );
   const form = (
     <ResourceState resource={lookups}>
-      {embedded && (
-        <Panel>
-          <Actions style={{ justifyContent: "space-between" }}>
-            {["1. Upload File", "2. Document Details", "3. Link & Control"].map(
-              (label) => <strong key={label}>{m(label)}</strong>,
-            )}
-          </Actions>
-        </Panel>
-      )}
       <form
         onSubmit={async (event) => {
           event.preventDefault();
-          if (busy) return;
+          if (busy || invalidUpload) return;
           setBusy(true);
           setError("");
           try {
@@ -970,7 +965,7 @@ export function UploadDocument({ assetId, equipmentId, onClose, onSaved } = {}) 
               </Label>
               {error && <ErrorBox role="alert">{error}</ErrorBox>}
               <Actions style={{ marginTop: 24 }}>
-                <Button $primary type="submit" disabled={busy}>
+                <Button $primary type="submit" disabled={busy || invalidUpload}>
                   {m(busy ? "Uploading…" : "Upload & Save")}
                 </Button>
                 {embedded ? (
@@ -1198,7 +1193,7 @@ function VersionUpload({ document, onClose, onSaved }) {
       <form
         onSubmit={async (event) => {
           event.preventDefault();
-          if (busy) return;
+          if (busy || !file || !versionLabel.trim()) return;
           setBusy(true);
           setError("");
           try {
@@ -1239,7 +1234,7 @@ function VersionUpload({ document, onClose, onSaved }) {
         </p>
         {error && <ErrorBox role="alert">{error}</ErrorBox>}
         <Actions>
-          <Button $primary type="submit" disabled={busy}>
+          <Button $primary type="submit" disabled={busy || !file || !versionLabel.trim()}>
             {m(busy ? "Uploading…" : "Upload & Save")}
           </Button>
           <Button type="button" disabled={busy} onClick={onClose}>

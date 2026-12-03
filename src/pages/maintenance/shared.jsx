@@ -15,6 +15,8 @@ import {
   UploadCloud,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   RefreshCw,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -62,6 +64,7 @@ export const useResource = (
   const [state, setState] = useState({ data: null, loading: true, error: "" });
   const [revision, setRevision] = useState(0);
   const serialized = JSON.stringify(params);
+  const requestKey = JSON.stringify([path, serialized, revision, existing]);
   useEffect(() => {
     if (!enabled || !path) {
       setState({ data: null, loading: false, error: "" });
@@ -76,11 +79,12 @@ export const useResource = (
       controller.signal,
     )
       .then((data) => {
-        if (live) setState({ data, loading: false, error: "" });
+        if (live) setState({ requestKey, data, loading: false, error: "" });
       })
       .catch((error) => {
         if (live && error.code !== "ERR_CANCELED")
           setState({
+            requestKey,
             data: null,
             loading: false,
             error: maintenanceError(error),
@@ -90,8 +94,12 @@ export const useResource = (
       live = false;
       controller.abort();
     };
-  }, [path, serialized, revision, enabled, existing]);
-  return { ...state, reload: () => setRevision((value) => value + 1) };
+  }, [path, serialized, revision, enabled, existing, requestKey]);
+  const current = enabled && path && state.requestKey === requestKey;
+  return {
+    ...(current ? state : { data: null, loading: Boolean(enabled && path), error: "" }),
+    reload: () => setRevision((value) => value + 1),
+  };
 };
 export const Page = styled.div`
   color: var(--color-navy);
@@ -161,6 +169,12 @@ export const Button = styled.button`
   &:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+  &[type="submit"]:disabled {
+    background: #e2e8f0;
+    border-color: #e2e8f0;
+    color: #596477;
+    opacity: 1;
   }
   &:focus-visible {
     outline: 2px solid #467ee5;
@@ -336,6 +350,9 @@ export const TableWrap = styled.div`
     padding: 24px 14px;
     border-bottom: 1px solid #f1f4f8;
     vertical-align: middle;
+  }
+  @media (min-width: 901px) {
+    th, td { ${(p) => p.$centered && "text-align: center; vertical-align: middle;"} }
   }
   tbody tr:nth-child(even) {
     background: #fafcff;
@@ -665,6 +682,8 @@ export function FormDialog({
   width = "760px",
   subtitle,
   children,
+  centered = false,
+  submitDisabled = false,
 }) {
   const m = useCopy();
   const [values, setValues] = useState(initial);
@@ -672,13 +691,27 @@ export function FormDialog({
   const [error, setError] = useState("");
   const change = (name, value) =>
     setValues((old) => ({ ...old, [name]: value }));
+  const visibleFields = fields
+    .filter((field) => !field.when || field.when(values))
+    .map((field) => field.resolve ? { ...field, ...field.resolve(values) } : field);
+  const invalid = submitDisabled || visibleFields.some((field) => {
+    if (field.disabled || field.readOnly) return false;
+    const value = values[field.name] ?? "";
+    if (typeof value === "string" && !value.trim()) return Boolean(field.required);
+    if (field.options && !field.options.some((option) => (option.value ?? option) === value)) return true;
+    if (field.type !== "number") return Boolean(field.pattern && !new RegExp(`^(?:${field.pattern})$`).test(value));
+    const number = Number(value);
+    const steps = (number - (field.min ?? 0)) / (field.step ?? 0.0001);
+    return !Number.isFinite(number) || number < (field.min ?? -Infinity) ||
+      number > (field.max ?? Infinity) || (field.step !== "any" && Math.abs(steps - Math.round(steps)) > 0.00001);
+  });
   return (
     <Modal
       title={m(title)}
       onClose={onClose}
       busy={busy}
       width={width}
-      topAligned
+      topAligned={!centered}
       padding="36px"
       titleSize={28}
     >
@@ -690,7 +723,7 @@ export function FormDialog({
       <form
         onSubmit={async (event) => {
           event.preventDefault();
-          if (busy) return;
+          if (busy || invalid) return;
           setBusy(true);
           setError("");
           try {
@@ -704,12 +737,10 @@ export function FormDialog({
         }}
       >
         <DialogFields>
-          {fields
-            .filter((field) => !field.when || field.when(values))
-            .map((field) => (
+          {visibleFields.map((field) => (
               <Field
                 key={field.name}
-                field={field.resolve ? { ...field, ...field.resolve(values) } : field}
+                field={field}
                 value={values[field.name] ?? ""}
                 onChange={(value) => change(field.name, value)}
               />
@@ -729,7 +760,7 @@ export function FormDialog({
           <Button
             style={{ minWidth: 162, minHeight: 52 }}
             $primary
-            disabled={busy}
+            disabled={busy || invalid}
             type="submit"
           >
             {m(busy ? "Saving…" : submitLabel)}
@@ -739,6 +770,72 @@ export function FormDialog({
     </Modal>
   );
 }
+const QuantityControl = styled.span`
+  position: relative;
+  display: block;
+  min-width: 0;
+  > input { padding-inline-end: 40px; }
+  > span {
+    position: absolute;
+    inset-inline-end: 6px;
+    inset-block: 3px;
+    display: grid;
+    grid-template-rows: 1fr 1fr;
+  }
+  button {
+    display: grid;
+    place-items: center;
+    min-width: 26px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+  }
+`;
+
+export function WholeQuantity({ value, onChange, min = 1, max = 1e9, readOnly, ...props }) {
+  const m = useCopy();
+  const [rejected, setRejected] = useState(false);
+  const step = (direction) => {
+    const parsed = Number(value);
+    const current = /^\d+$/.test(String(value)) && Number.isSafeInteger(parsed) ? parsed : min - 1;
+    onChange(String(Math.min(max, Math.max(min, current + direction))));
+    setRejected(false);
+  };
+  return (
+    <>
+      <QuantityControl>
+        <input {...props} type="text" inputMode="numeric" value={value} readOnly={readOnly}
+          aria-invalid={rejected || props["aria-invalid"] || undefined}
+          onChange={(event) => {
+            const next = event.target.value;
+            if (!/^\d*$/.test(next)) {
+              setRejected(true);
+              onChange("");
+              return;
+            }
+            setRejected(false);
+            onChange(next);
+          }}
+          onKeyDown={(event) => {
+            if (readOnly || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+            event.preventDefault();
+            step(event.key === "ArrowUp" ? 1 : -1);
+          }}
+        />
+        {!readOnly && (
+          <span>
+            <button type="button" disabled={props.disabled} aria-label={m("Increase quantity")} onClick={() => step(1)}><ChevronUp size={15} /></button>
+            <button type="button" disabled={props.disabled} aria-label={m("Decrease quantity")} onClick={() => step(-1)}><ChevronDown size={15} /></button>
+          </span>
+        )}
+      </QuantityControl>
+      {rejected && <small role="alert" style={{ color: "var(--color-error)" }}>{m(min === 0 ? "Enter a nonnegative whole number." : "Enter a whole number of 1 or more.")}</small>}
+    </>
+  );
+}
+
 export function Field({ field, value, onChange, error }) {
   const m = useCopy();
   const errorId = useId();
@@ -766,9 +863,11 @@ export function Field({ field, value, onChange, error }) {
   };
   return (
     <Label $wide={field.wide}>
-      {m(field.label)}
-      {field.required ? " *" : ""}
-      {field.suffix && <small id={unitId}>{field.suffix}</small>}
+      <span>
+        {m(field.label)}
+        {field.required ? " *" : ""}
+        {field.suffix && <small id={unitId} style={{ marginInlineStart: 8 }}>{field.suffix}</small>}
+      </span>
       {field.options ? (
         <Select
           value={value}
@@ -783,7 +882,10 @@ export function Field({ field, value, onChange, error }) {
             label: m(option.label ?? option),
           }))}
           onChange={onChange}
+          actions={field.actions}
         />
+      ) : field.whole ? (
+        <WholeQuantity {...props} onChange={onChange} min={field.min} max={field.max} readOnly={field.readOnly} />
       ) : field.type === "textarea" ? (
         <textarea {...props} placeholder={m(field.placeholder || "")} />
       ) : field.type === "file" ? (

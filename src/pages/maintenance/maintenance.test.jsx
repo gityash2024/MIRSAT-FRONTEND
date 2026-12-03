@@ -158,6 +158,9 @@ const fixtures = {
       users: [],
     },
   },
+  "/warehouse/catalog": {
+    data: { category: [{ name: "Engine Parts" }], unit: [{ name: "pcs" }], manufacturer: [{ name: "Local Marine" }] },
+  },
   "/warehouse/parts": {
     data: [
       {
@@ -197,6 +200,7 @@ const fixtures = {
         uniqueId: "LOCAL-001",
         type: "Vessel",
         location: "Marina",
+        city: "Marina",
       },
       profile: { records: [], history: [], lifecycleStatus: "active" },
       equipment: [],
@@ -332,6 +336,15 @@ it("fault attachment retry does not create a duplicate report", async () => {
   });
   mount(<CreateFaultReport />);
   await screen.findByText("Fault Information");
+  fireEvent.change(screen.getByRole("textbox", { name: /Fault Title/ }), { target: { value: "Oil leak" } });
+  fireEvent.change(screen.getByRole("textbox", { name: /Fault Description/ }), { target: { value: "Oil on deck" } });
+  for (const [label, option] of [
+    [/^Asset \*/, "Local Vessel"], [/^Fault Type \*/, "Mechanical"], [/^Severity \*/, "High"],
+    [/^Location \*/, "Deck"], [/^Priority \*/, "High"],
+  ]) {
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    fireEvent.click(await screen.findByRole("option", { name: option, exact: true }));
+  }
   const upload = new File(["%PDF-1.7\n%%EOF"], "evidence.pdf", {
     type: "application/pdf",
   });
@@ -461,6 +474,12 @@ it("the asset register keeps profile, edit, task, type-management and export ent
     "assets.export.open",
   );
 });
+async function fillAssetRequirements() {
+  fireEvent.change(screen.getByRole("textbox", { name: /^City/ }), { target: { value: "Marina" } });
+  fireEvent.change(screen.getByRole("textbox", { name: /^Location/ }), { target: { value: "Dock" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Asset Type/ }));
+  fireEvent.click(await screen.findByRole("option", { name: "Vessel", exact: true }));
+}
 it("keeps a duplicate asset ID on the form and clears its error when corrected", async () => {
   setup();
   assetService.createAsset.mockRejectedValueOnce({
@@ -474,6 +493,7 @@ it("keeps a duplicate asset ID on the form and clears its error when corrected",
   const name = screen.getByRole("textbox", { name: /^Asset Name/ });
   fireEvent.change(id, { target: { value: "16" } });
   fireEvent.change(name, { target: { value: "QA Vessel" } });
+  await fillAssetRequirements();
   fireEvent.submit(screen.getByRole("button", { name: "Save Asset" }).closest("form"));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("assets.assetIdAlreadyExists");
@@ -502,6 +522,9 @@ it("retrying a failed new-asset profile save does not create a duplicate core as
     .mockResolvedValueOnce({ success: true });
   mount(<CreateAsset />);
   await screen.findByText("Additional Records");
+  fireEvent.change(screen.getByRole("textbox", { name: /^Unique ID/ }), { target: { value: "17" } });
+  fireEvent.change(screen.getByRole("textbox", { name: /^Asset Name/ }), { target: { value: "QA Vessel" } });
+  await fillAssetRequirements();
   fireEvent.submit(
     screen.getByRole("button", { name: "Save Asset" }).closest("form"),
   );
@@ -604,6 +627,12 @@ it("new part retry keeps the part ID and opening receipt key after an interrupte
     .mockImplementation(() => {});
   mount(<PartEditor />);
   await screen.findByText("Initial Stock & Storage");
+  fireEvent.change(screen.getByRole("textbox", { name: /Part Name/ }), { target: { value: "Spare Filter" } });
+  for (const [name, value] of [
+    ["category", "Engine Parts"], ["unit", "pcs"], ["manufacturer", "Local Marine"], ["defaultWarehouse", "warehouse-id"],
+  ]) {
+    fireEvent.change(document.querySelector(`select[name="${name}"]`), { target: { value } });
+  }
   fireEvent.change(screen.getByLabelText("Initial Quantity *"), {
     target: { value: "5" },
   });
@@ -688,6 +717,8 @@ it("movement attachment retry never submits the stock operation twice", async ()
       .closest("form"),
   );
   await screen.findByText("Evidence interrupted");
+  fireEvent.click(within(screen.getByRole("dialog")).getAllByRole("button", { name: "Close", exact: true }).at(-1));
+
   fireEvent.submit(
     screen
       .getByRole("button", { name: "Retry attachment upload" })
@@ -830,6 +861,14 @@ it.each([undefined, "engine-id"])("keeps an embedded document tied to the curren
   const submit = await within(dialog).findByRole("button", { name: "Upload & Save" });
   const title = within(dialog).getByRole("textbox", { name: /Document Title/ });
   fireEvent.change(title, { target: { value: "Engine manual" } });
+  expect(submit).toBeDisabled();
+  for (const [label, option] of [
+    [/^Document Type/, "PDF"], [/^Category/, "Manuals"], [/^Document Owner/, "Local Admin"],
+  ]) {
+    fireEvent.click(within(dialog).getByRole("button", { name: label }));
+    fireEvent.click(await screen.findByRole("option", { name: option, exact: true }));
+  }
+
   fireEvent.change(within(dialog).getByLabelText("Upload file"), {
     target: { files: [new File(["pdf"], "manual.pdf", { type: "application/pdf" })] },
   });

@@ -210,6 +210,8 @@ export default function AssetProfile() {
   const resource = useResource(`/asset-profiles/${id}`, {}, browse);
   const [tab, setTab] = useState(entryTab);
   const [dialog, setDialog] = useState(null);
+  const recordPath = `/asset-profiles/${id}${equipmentId ? `/equipment/${equipmentId}` : ""}/records`;
+  const selectedRecord = dialog?.type === "editRecord" ? dialog.record : null;
   const partsLookup = useResource(
     "/warehouse/parts",
     { limit: 100 },
@@ -223,7 +225,7 @@ export default function AssetProfile() {
   useEffect(() => {
     setTab(entryTab);
     setDialog(null);
-  }, [id, equipmentId, entryTab]);
+  }, [id, equipmentId, entryTab, location.key]);
   const data = resource.data?.data;
   const profile = data?.profile;
   const asset = data?.asset;
@@ -673,7 +675,10 @@ export default function AssetProfile() {
                     </Button>
                   )}
                 </Actions>
-                <RecordTable records={records} onView={(record) => setDialog({ type: "recordDetails", record })} />
+                <RecordTable records={records}
+                  onView={(record) => setDialog({ type: "recordDetails", record })}
+                  onEdit={manage ? (record) => setDialog({ type: "editRecord", record }) : undefined}
+                  onUnlink={manage ? (record) => setDialog({ type: "unlinkRecord", record }) : undefined} />
               </Panel>
             )}
             {tab === "tasks" && (
@@ -927,10 +932,15 @@ export default function AssetProfile() {
           onSuccess={refresh}
         />
       )}
-      {dialog?.type === "addRecord" && manage && (
+      {["addRecord", "editRecord"].includes(dialog?.type) && manage && (
         <FormDialog
-          title="Add Record"
-          initial={{ name: "", dataType: "text", value: "", unit: "" }}
+          title={selectedRecord ? "Edit Record" : "Add Record"}
+          initial={selectedRecord ? {
+            name: selectedRecord.name, dataType: selectedRecord.dataType || "text",
+            value: selectedRecord.value, numberValue: selectedRecord.value,
+            dateValue: selectedRecord.value, booleanValue: selectedRecord.value,
+            unit: selectedRecord.unit || "", date: selectedRecord.date?.slice(0, 10) || "",
+          } : { name: "", dataType: "text", value: "", unit: "" }}
           fields={[
             { name: "name", label: "Record Name", required: true, maxLength: 200 },
             {
@@ -940,10 +950,11 @@ export default function AssetProfile() {
                 { value: "number", label: "Number" },
                 { value: "date", label: "Date" },
                 { value: "boolean", label: "Yes / No" },
+                ...(selectedRecord?.dataType === "file" ? [{ value: "file", label: "File" }] : []),
               ],
             },
-            { name: "value", label: "Value", required: true, when: ({ dataType }) => dataType === "text" },
-            { name: "numberValue", label: "Value", inputMode: "decimal", required: true, when: ({ dataType }) => dataType === "number" },
+            { name: "value", label: "Value", required: true, when: ({ dataType }) => ["text", "file"].includes(dataType) },
+            { name: "numberValue", label: "Value", inputMode: "decimal", pattern: "[+-]?(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)", required: true, when: ({ dataType }) => dataType === "number" },
             { name: "dateValue", label: "Value", type: "date", required: true, when: ({ dataType }) => dataType === "date" },
             {
               name: "booleanValue", label: "Value", required: true,
@@ -951,24 +962,37 @@ export default function AssetProfile() {
               when: ({ dataType }) => dataType === "boolean",
             },
             { name: "unit", label: "Unit", maxLength: 50 },
+            { name: "date", label: "Date", type: "date" },
           ]}
           onClose={() => setDialog(null)}
-          onSubmit={async ({ name, dataType, unit, value, numberValue, dateValue, booleanValue }) => {
-            const typedValue = { text: value, number: numberValue, date: dateValue, boolean: booleanValue }[dataType];
+          onSubmit={async ({ name, dataType, unit, value, numberValue, dateValue, booleanValue, date }) => {
+            const typedValue = { file: value, text: value, number: numberValue, date: dateValue, boolean: booleanValue }[dataType];
             if (dataType === "number" && !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(typedValue?.trim() || ""))
               throw new Error(m("Record value must be a number"));
+            const payload = { name, dataType, unit, value: typedValue, date: date || null,
+              document: dataType === "file" ? selectedRecord.document?._id || selectedRecord.document : null };
             await service.save(
-              `/asset-profiles/${id}${equipmentId ? `/equipment/${equipmentId}` : ""}/records`,
-              { name, dataType, unit, value: typedValue },
+              selectedRecord ? `${recordPath}/${selectedRecord._id}` : recordPath,
+              payload, selectedRecord ? "patch" : "post",
             );
             refresh();
           }}
-          submitLabel="Add Record"
+          submitLabel={selectedRecord ? "Save" : "Add Record"}
         >
           <Definition>
             <dt>{m("Linked Asset")}</dt>
             <dd>{asset.displayName}</dd>
           </Definition>
+        </FormDialog>
+      )}
+      {dialog?.type === "unlinkRecord" && manage && (
+        <FormDialog title="Unlink from asset" fields={[]} submitLabel="Unlink"
+          onClose={() => setDialog(null)}
+          onSubmit={async () => {
+            await service.save(`${recordPath}/${dialog.record._id}`, undefined, "delete");
+            refresh();
+          }}>
+          <p>{dialog.record.name}</p>
         </FormDialog>
       )}
       {dialog?.type === "recordDetails" && (
@@ -1107,14 +1131,14 @@ export default function AssetProfile() {
     </Page>
   );
 }
-function RecordTable({ records, onView }) {
+function RecordTable({ records, onView, onEdit, onUnlink }) {
   const m = useCopy();
   return records.length ? (
     <TableWrap>
       <table style={{ minWidth: 340 }}>
         <thead>
           <tr>
-            {["Record Name", "Data Type", "Value", "Unit", "Date"].map(
+            {["Record Name", "Data Type", "Value", "Unit", "Date", "Actions"].map(
               (label) => (
                 <th key={label}>{m(label)}</th>
               ),
@@ -1124,11 +1148,7 @@ function RecordTable({ records, onView }) {
         <tbody>
           {records.map((record, index) => (
             <tr key={record._id || index}>
-              <td>
-                <TextLink as="button" type="button" onClick={() => onView(record)}>
-                  {record.name}
-                </TextLink>
-              </td>
+              <td>{record.name}</td>
               <td>{m(readable(record.dataType || "text"))}</td>
               <td>
                 {record.document ? (
@@ -1147,6 +1167,11 @@ function RecordTable({ records, onView }) {
               </td>
               <td>{record.unit || "—"}</td>
               <td>{formatDate(record.date)}</td>
+              <td><ActionMenu label={`${m("Actions")} ${record.name}`} items={[
+                { label: m("View"), onClick: () => onView(record) },
+                record._id && onEdit && { label: m("Edit"), onClick: () => onEdit(record) },
+                record._id && onUnlink && { label: m("Unlink from asset"), onClick: () => onUnlink(record) },
+              ]} /></td>
             </tr>
           ))}
         </tbody>
@@ -1223,7 +1248,7 @@ ProfileEditor.propTypes = {
   assetId: PropTypes.string.isRequired,
   equipmentId: PropTypes.string,
 };
-RecordTable.propTypes = { records: PropTypes.array.isRequired, onView: PropTypes.func.isRequired };
+RecordTable.propTypes = { records: PropTypes.array.isRequired, onView: PropTypes.func.isRequired, onEdit: PropTypes.func, onUnlink: PropTypes.func };
 EquipmentTable.propTypes = {
   rows: PropTypes.array.isRequired,
   assetId: PropTypes.string.isRequired,

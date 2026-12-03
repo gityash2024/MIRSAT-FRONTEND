@@ -21,6 +21,7 @@ import {
 } from "../../../services/maintenance.service";
 import { PauseDialog } from "./PlansIndex";
 import { ProcedureTree } from "./PlanEditor";
+import ManageWarehouseOptions from "../ManageWarehouseOptions";
 import {
   Banner,
   Columns,
@@ -568,37 +569,37 @@ function StockDialog({ action, order, path, onClose, onSaved }) {
     [error, setError] = useState("");
   const [warehouse, setWarehouse] = useState(action.warehouse?._id || ""),
     [quantity, setQuantity] = useState(action.type === "issue" ?
-      Math.round((action.quantity - action.issued - action.released) * 10000) / 10000 : "");
+      String(Math.floor(Math.round((action.quantity - action.issued - action.released) * 10000) / 10000) || "") : "");
   const [location, setLocation] = useState("unassigned");
+  const [manageLocations, setManageLocations] = useState(false);
   const [recipient, setRecipient] = useState("");
   const request = useRef({ signature: "", key: "" });
   const issue = action.type === "issue",
     part = issue ? action.part : action.row.part;
   const balances = order.balances.filter((row) => idOf(row.part) === part._id);
   const balance = balances.find((row) => row.warehouse._id === warehouse);
-  const precision = /^(piece|pcs?)$/i.test(part.unit?.trim() || "") ? 0 : part.unitPrecision ?? 4;
-  const step = 10 ** -precision;
   const locations = useResource(`/warehouse/warehouses/${warehouse}/locations`, {}, !issue && Boolean(warehouse));
   const locationRows = balance?.locations || [];
-  const available = issue
-    ? action.quantity - action.issued - action.released
-    : location === "unassigned"
+  const availableAt = (id) => id === "unassigned"
       ? (balance?.onHand || 0) - (balance?.reserved || 0) -
         locationRows.reduce((total, row) => total + row.onHand - row.reserved, 0)
-      : locationRows.filter((row) => idOf(row.location) === location)
+      : locationRows.filter((row) => idOf(row.location) === id)
         .reduce((total, row) => total + row.onHand - row.reserved, 0);
-  const max =
-    Math.round(
-      Math.min(available, issue ? available : action.remaining) * 10000,
-    ) / 10000;
+  const available = issue ? action.quantity - action.issued - action.released : availableAt(location);
+  const max = Math.floor(Math.round(Math.min(available, issue ? available : action.remaining) * 10000) / 10000);
+  const choices = [{ _id: "unassigned", name: m("Unassigned location") }, ...(locations.data?.data || [])]
+    .filter((row) => Math.round(availableAt(row._id) * 10000) >= 10000);
+  const valid = Boolean(warehouse && (issue ? recipient.trim() : choices.some((row) => row._id === location)) &&
+    /^\d+$/.test(quantity) && Number(quantity) >= 1 && Number(quantity) <= max);
   const title = m(issue ? "Issue Parts" : "Reserve Parts");
   return (
+    <>
     <Modal title={title} onClose={onClose} busy={busy}>
       <PlanPage>
         <form
           onSubmit={async (event) => {
             event.preventDefault();
-            if (busy) return;
+            if (busy || !valid) return;
             setBusy(true);
             setError("");
             const body = {
@@ -642,29 +643,13 @@ function StockDialog({ action, order, path, onClose, onSaved }) {
             <MutedText>
               {m(issue ? "Issue Reserved Stock" : "Reserve available stock for this work order.")}
             </MutedText>
-            <FieldLabel>
-              {m("Warehouse")}
-              <select
-                required
-                disabled={issue}
-                value={warehouse}
-                onChange={(event) => {
-                  setWarehouse(event.target.value);
-                  setLocation("unassigned");
-                }}
-              >
-                <option value="">{m("Select Warehouse")}</option>
-                {issue ? (
-                  <option value={warehouse}>{action.warehouse.name}</option>
-                ) : (
-                  balances.map((row) => (
-                    <option value={row.warehouse._id} key={row.warehouse._id}>
-                      {row.warehouse.name}
-                    </option>
-                  ))
-                )}
-              </select>
-            </FieldLabel>
+            <Field field={{
+              name: "warehouse", label: "Warehouse", required: true, searchable: true, disabled: issue,
+              options: optionsFrom(balances.map((row) => row.warehouse)),
+            }} value={warehouse} onChange={(next) => {
+              setWarehouse(next);
+              setLocation("unassigned");
+            }} />
             {issue ? (
               <>
                 <FieldLabel>
@@ -678,23 +663,15 @@ function StockDialog({ action, order, path, onClose, onSaved }) {
               </>
             ) : (
               <Field field={{
-                name: "location", label: "Storage Location", searchable: true, disabled: !warehouse,
-                options: [{ value: "unassigned", label: "Unassigned location" },
-                  ...(locations.data?.data || []).map((row) => ({ value: row._id, label: row.name }))],
+                name: "location", label: "Storage Location", required: true, searchable: true, disabled: !warehouse,
+                options: optionsFrom(choices),
+                actions: [{ label: m("Manage Storage Locations"), onClick: () => setManageLocations(true) }],
               }} value={location} onChange={setLocation} />
             )}
-            <FieldLabel>
-              {m("Quantity")} · {part.unit}
-              <input
-                required
-                type="number"
-                min={step}
-                max={Math.max(0, max)}
-                step={step}
-                value={quantity}
-                onChange={(event) => setQuantity(event.target.value)}
-              />
-            </FieldLabel>
+            <Field field={{ name: "quantity", label: "Quantity", required: true,
+              whole: true, max: Math.max(1, max), suffix: part.unit }}
+              value={quantity} onChange={setQuantity}
+              error={quantity && Number(quantity) > max ? m("Insufficient available stock") : undefined} />
             <MutedText>
               {m(issue ? "Remaining to issue" : "Available")}: {Math.round(available * 10000) / 10000}
             </MutedText>
@@ -706,7 +683,7 @@ function StockDialog({ action, order, path, onClose, onSaved }) {
               <PlanButton
                 type="submit"
                 $primary
-                disabled={busy || max <= 0 || !warehouse}
+                disabled={busy || !valid}
               >
                 {m(
                   busy
@@ -721,6 +698,9 @@ function StockDialog({ action, order, path, onClose, onSaved }) {
         </form>
       </PlanPage>
     </Modal>
+    {manageLocations && <ManageWarehouseOptions title="Manage Storage Locations" warehouse={warehouse}
+      onClose={() => setManageLocations(false)} onChanged={locations.reload} />}
+    </>
   );
 }
 function WorkOrder({ plan, order, reload, path }) {
