@@ -1170,7 +1170,7 @@ function RecordTable({ records, onView, onEdit, onUnlink }) {
               <td><ActionMenu label={`${m("Actions")} ${record.name}`} items={[
                 { label: m("View"), onClick: () => onView(record) },
                 record._id && onEdit && { label: m("Edit"), onClick: () => onEdit(record) },
-                record._id && onUnlink && { label: m("Unlink from asset"), onClick: () => onUnlink(record) },
+                record._id && onUnlink && { label: m("Unlink from asset"), danger: true, onClick: () => onUnlink(record) },
               ]} /></td>
             </tr>
           ))}

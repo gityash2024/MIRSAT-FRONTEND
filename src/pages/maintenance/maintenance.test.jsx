@@ -858,12 +858,12 @@ it.each([undefined, "engine-id"])("keeps an embedded document tied to the curren
   service.save.mockRejectedValueOnce(new Error("Upload interrupted")).mockResolvedValueOnce({ data: doc });
   mount(<UploadDocument assetId={assetId} equipmentId={equipmentId} onClose={vi.fn()} onSaved={onSaved} />);
   const dialog = await screen.findByRole("dialog", { name: "Add Document" });
-  const submit = await within(dialog).findByRole("button", { name: "Upload & Save" });
+  const submit = await within(dialog).findByRole("button", { name: "Upload Document" });
   const title = within(dialog).getByRole("textbox", { name: /Document Title/ });
   fireEvent.change(title, { target: { value: "Engine manual" } });
   expect(submit).toBeDisabled();
   for (const [label, option] of [
-    [/^Document Type/, "PDF"], [/^Category/, "Manuals"], [/^Document Owner/, "Local Admin"],
+    [/^Document Type/, "PDF"],
   ]) {
     fireEvent.click(within(dialog).getByRole("button", { name: label }));
     fireEvent.click(await screen.findByRole("option", { name: option, exact: true }));

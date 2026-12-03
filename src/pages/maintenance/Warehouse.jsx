@@ -23,6 +23,7 @@ import {
   Stats,
   Stat,
   FilterBar,
+  Label,
   TableWrap,
   Badge,
   Muted,
@@ -324,24 +325,53 @@ function WarehouseSelector({ warehouses, value, onChange, m }) {
   );
 }
 
-function HistoryFilters({ warehouses, warehouse, onWarehouse, filters, onChange, global = false }) {
+function HistoryFilters({ warehouses, warehouse, filters, onApply, global = false }) {
   const m = useCopy();
+  const [draft, setDraft] = useState({ ...filters, warehouse });
+  const change = (key, value) => setDraft((current) => ({ ...current, [key]: value }));
+  const warehouseField = (
+    <Label>
+      <span>{m("Warehouse")}</span>
+      <WarehouseSelector warehouses={warehouses} value={draft.warehouse || ""}
+        m={m} onChange={(value) => change("warehouse", value)} />
+    </Label>
+  );
+  const apply = (next, reset = false) => {
+    const { warehouse: selected = "", ...query } = next;
+    onApply(selected, query, reset);
+  };
   return (
-    <FilterBar as="div">
-      <input type="date" aria-label={m("Date")} value={filters.date || ""}
-        onChange={(event) => onChange("date", event.target.value)} />
-      <input type="search" aria-label={m("Search by user")} placeholder={m("Search by user")} value={filters.actorSearch || ""}
-        onChange={(event) => onChange("actorSearch", event.target.value)} />
-      {global && <input type="search" aria-label={m("Search spare parts")} placeholder={m("Search spare parts…")} value={filters.partSearch || ""}
-        onChange={(event) => onChange("partSearch", event.target.value)} />}
-      <SelectInput aria-label={m("Movement Type")} value={filters.type || ""} onChange={(event) => onChange("type", event.target.value)}>
-        <option value="">{m("All movements")}</option>
-        {["receipt", "reserve", "release", "issue", "return", "transfer", "adjustment"].map((type) => (
-          <option key={type} value={type}>{m(readable(type))}</option>
-        ))}
-      </SelectInput>
-      {(global || warehouses.length > 1) && <WarehouseSelector warehouses={warehouses} value={warehouse} m={m} onChange={onWarehouse} />}
-    </FilterBar>
+    <form onSubmit={(event) => { event.preventDefault(); apply(draft); }}>
+      {global && <>
+        <Panel style={{ padding: 12, marginBottom: 12 }}>{warehouseField}</Panel>
+        <h2>{m("Movement History")}</h2>
+      </>}
+      <FilterBar as="div" style={{ alignItems: "end" }}>
+        <Label><span>{m("User")}</span>
+          <input type="search" aria-label={m("Search by user")} placeholder={m("Search by user")} value={draft.actorSearch || ""}
+            onChange={(event) => change("actorSearch", event.target.value)} />
+        </Label>
+        {global && <Label><span>{m("Part")}</span>
+          <input type="search" aria-label={m("Search spare parts")} placeholder={m("Search spare parts…")} value={draft.partSearch || ""}
+            onChange={(event) => change("partSearch", event.target.value)} />
+        </Label>}
+        <Label><span>{m("Movement Type")}</span>
+          <SelectInput aria-label={m("Movement Type")} value={draft.type || ""} onChange={(event) => change("type", event.target.value)}>
+            <option value="">{m("All movements")}</option>
+            {["receipt", "reserve", "release", "issue", "return", "transfer", "adjustment"].map((type) => (
+              <option key={type} value={type}>{m(readable(type))}</option>
+            ))}
+          </SelectInput>
+        </Label>
+        {!global && warehouses.length > 1 && warehouseField}
+        <Label><span>{m("Date")}</span>
+          <input type="date" aria-label={m("Date")} value={draft.date || ""}
+            onChange={(event) => change("date", event.target.value)} />
+        </Label>
+        <Button $primary type="submit">{m("Search")}</Button>
+        <Button type="button" onClick={() => { setDraft({}); apply({}, true); }}>{m("Reset Filters")}</Button>
+      </FilterBar>
+    </form>
   );
 }
 
@@ -357,10 +387,6 @@ export default function WarehousePage() {
   const [stockStatus, setStockStatus] = useState("");
   const [movementWarehouse, setMovementWarehouse] = useState("");
   const [historyFilters, setHistoryFilters] = useState({});
-  const changeHistory = (key, value) => {
-    setHistoryFilters((previous) => ({ ...previous, [key]: value }));
-    setPage(1);
-  };
   const [movementPart, setMovementPart] = useState("");
   const inventoryFilters = { search: query, warehouse: warehouseFilter, stockStatus };
   const partLookup = useResource(
@@ -574,17 +600,6 @@ export default function WarehousePage() {
           )}
         </Actions></Panel>
       )}
-      {tab === "movements" && (
-        <>
-          <HistoryFilters global warehouses={warehouses.data?.data || []} warehouse={movementWarehouse}
-            onWarehouse={(value) => { setMovementWarehouse(value); setPage(1); }}
-            filters={historyFilters} onChange={(key, value) => {
-              if (key === "partSearch") setMovementPart("");
-              changeHistory(key, value);
-            }} />
-          {movementPart && <Button onClick={() => { setMovementPart(""); setPage(1); }}>{m("Clear Part Filter")}</Button>}
-        </>
-      )}
       {tab === "reorder" && (
         <Panel>
           <p>
@@ -598,7 +613,7 @@ export default function WarehousePage() {
         </Panel>
       )}
       <Panel>
-        <h2>
+        {tab !== "movements" && <h2>
           {m(
             {
               inventory: "Spare Parts Inventory",
@@ -608,7 +623,20 @@ export default function WarehousePage() {
               adjustments: "Stock Adjustments",
             }[tab],
           )}
-        </h2>
+        </h2>}
+      {tab === "movements" && (
+        <>
+          <HistoryFilters global key={JSON.stringify([movementWarehouse, historyFilters, movementPart])}
+            warehouses={warehouses.data?.data || []} warehouse={movementWarehouse} filters={historyFilters}
+            onApply={(warehouse, filters, reset) => {
+              if (reset || filters.partSearch) setMovementPart("");
+              setMovementWarehouse(warehouse);
+              setHistoryFilters(filters);
+              setPage(1);
+            }} />
+          {movementPart && <Button onClick={() => { setMovementPart(""); setPage(1); }}>{m("Clear Part Filter")}</Button>}
+        </>
+      )}
         <ResourceState resource={resource} empty={!resource.data?.data?.length}>
           {tab === "inventory" ? (
             <TableWrap>
@@ -971,7 +999,8 @@ export function StockEventDetails({ id, kind = "movements", onClose, onSaved }) 
   if (reverse && row?.reversalImpact) return (
     <>
       <FormDialog centered title="Reverse Transfer" fields={[{ name: "reason", label: "Reason", type: "textarea", required: true, wide: true, maxLength: 2000 }]}
-        onClose={() => setReverse(false)} submitLabel="Reverse Transfer" submitDisabled={row.reversalBlocked}
+        subtitle={`${row.part?.name} (${row.part?.sku}) · ${row.quantity} ${row.part?.unit}`}
+        onClose={() => setReverse(false)} submitLabel="Confirm Reverse Transfer" submitDisabled={row.reversalBlocked}
         onSubmit={async (values) => {
           try {
             setOutcome(await service.save(`/warehouse/movements/${id}/reverse`, values));
@@ -980,13 +1009,17 @@ export function StockEventDetails({ id, kind = "movements", onClose, onSaved }) 
             throw err;
           }
         }}>
-        <p>{row.destination?.name} → {row.warehouse?.name}: {row.quantity} {row.part?.unit}</p>
-        {row.reversalBlocked && <ErrorBox role="alert">{m("Insufficient available stock to reverse this transfer")}</ErrorBox>}
-        <Definition>
-          {row.reversalImpact.map(({ warehouse, before, after }) => (
-            <div key={warehouse}><dt>{warehouse}</dt><dd>{before} → {after ?? "—"} {row.part?.unit}</dd></div>
+        <h3 style={{ marginBlockStart: 16 }}>{m("Stock Impact")}</h3>
+        <Definition style={{ marginBlock: 12 }}>
+          {row.reversalImpact.map(({ warehouse, before, after }, index) => (
+            <Panel as="div" key={warehouse} style={{ padding: 12, margin: 0, background: "var(--color-offwhite)" }}>
+              <dt>{m(index ? "Destination" : "Source")}</dt>
+              <dd><strong>{warehouse}</strong></dd>
+              <dd>{m("Before")}: {before} {row.part?.unit} → {m("After")}: {after ?? "—"} {row.part?.unit}</dd>
+            </Panel>
           ))}
         </Definition>
+        {row.reversalBlocked && <ErrorBox role="alert">{m("Insufficient available stock to reverse this transfer")}</ErrorBox>}
       </FormDialog>
       {outcome?.error && <Modal title={m("Reverse Transfer failed")} onClose={() => setOutcome(null)}>
         <ErrorBox role="alert">{outcome.error}</ErrorBox>
@@ -995,13 +1028,15 @@ export function StockEventDetails({ id, kind = "movements", onClose, onSaved }) 
     </>
   );
   return (
-    <Modal title={m(kind === "adjustments" ? "Stock Adjustment Details" : "Movement Details")} onClose={onClose} wide>
+    <Modal title={m(kind === "adjustments" ? "Stock Adjustment Details" : "Movement Details")} onClose={onClose} width="860px">
       <ResourceState resource={resource}>
         {row && (
           <>
             <Definition>
               {[
-                ["Part", row.part?.name], ["Warehouse", row.warehouse?.name], ["Storage Location", row.storageLocation || m("Unassigned location")],
+                ["Part", [row.part?.name, row.part?.sku].filter(Boolean).join(" · ")],
+                ["Movement", row.type && m(row.reversalOf ? "Reversal" : readable(row.type))],
+                ["Warehouse", row.warehouse?.name], ["Storage Location", row.storageLocation || m("Unassigned location")],
                 ["To", row.destination?.name || row.recipient], ["Destination Storage Location", row.destinationStorageLocation],
                 ["Quantity", `${row.quantity} ${row.part?.unit || ""}`], ["Reference", row.reference],
                 ["Reason", row.reason], ["Explanation", row.reasonExplanation], ["Notes", row.notes],
@@ -1099,10 +1134,6 @@ export function SparePartDetail() {
   const [page, setPage] = useState(1);
   const [movementWarehouse, setMovementWarehouse] = useState("");
   const [historyFilters, setHistoryFilters] = useState({});
-  const changeHistory = (key, value) => {
-    setHistoryFilters((previous) => ({ ...previous, [key]: value }));
-    setPage(1);
-  };
   const resource = useResource(`/warehouse/parts/${id}`, {}, browse);
   const warehouses = useResource(
     "/warehouse/warehouses",
@@ -1359,9 +1390,13 @@ export function SparePartDetail() {
             {tab === "movements" && (
               <Panel>
                 <h2>{m("Movement History")}</h2>
-                <HistoryFilters warehouses={movementWarehouses.data?.data || []} warehouse={movementWarehouse}
-                  onWarehouse={(value) => { setMovementWarehouse(value); setPage(1); }}
-                  filters={historyFilters} onChange={changeHistory} />
+                <HistoryFilters key={JSON.stringify([movementWarehouse, historyFilters])}
+                  warehouses={movementWarehouses.data?.data || []} warehouse={movementWarehouse} filters={historyFilters}
+                  onApply={(warehouse, filters) => {
+                    setMovementWarehouse(warehouse);
+                    setHistoryFilters(filters);
+                    setPage(1);
+                  }} />
                 <ResourceState
                   resource={movements}
                   empty={!movements.data?.data?.length}
@@ -1443,7 +1478,7 @@ export function SparePartDetail() {
                           <td>{asset.displayName}</td><td>{asset.uniqueId}</td><td>{asset.type}</td>
                           <td><ActionMenu compact label={`${m("Actions")} ${asset.displayName}`} items={[
                             { label: m("View"), onClick: () => navigate(`/assets/${asset._id}`) },
-                            manage && canManageMaintenance(user, "assets") && { label: m("Unlink"), onClick: () => setDialog({ type: "unlinkAsset", asset }) },
+                            manage && canManageMaintenance(user, "assets") && { label: m("Unlink"), danger: true, onClick: () => setDialog({ type: "unlinkAsset", asset }) },
                           ]} /></td>
                         </tr>
                       ))}</tbody>

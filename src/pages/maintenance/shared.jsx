@@ -885,7 +885,8 @@ export function Field({ field, value, onChange, error }) {
           actions={field.actions}
         />
       ) : field.whole ? (
-        <WholeQuantity {...props} onChange={onChange} min={field.min} max={field.max} readOnly={field.readOnly} />
+        <WholeQuantity {...props} onChange={onChange} min={field.min} max={field.max}
+          readOnly={field.readOnly} placeholder={m(field.placeholder || "")} />
       ) : field.type === "textarea" ? (
         <textarea {...props} placeholder={m(field.placeholder || "")} />
       ) : field.type === "file" ? (
@@ -921,10 +922,10 @@ const DropZone = styled.label`
   border: 1px dashed #c6d2e0;
   border-radius: 10px;
   background: #f8fbff;
-  padding: 36px 20px;
+  padding: ${(p) => p.$compact ? "20px 12px" : "36px 20px"};
   cursor: pointer;
   position: relative;
-  margin: 20px 0;
+  margin: ${(p) => p.$compact ? "0 0 16px" : "20px 0"};
   input {
     position: absolute;
     inset: 0;
@@ -948,12 +949,12 @@ const DropZone = styled.label`
     outline-offset: 3px;
   }
 `;
-export function FileDrop({ file, onChange, required = false, maxFileMb }) {
+export function FileDrop({ file, onChange, required = false, maxFileMb, compact = false }) {
   const m = useCopy();
   const limits = useResource("/file-settings", {}, maxFileMb === undefined);
   const limit = maxFileMb ?? limits.data?.data?.maxFileMb ?? 25;
   return (
-    <DropZone>
+    <DropZone $compact={compact}>
       <UploadCloud />
       <strong>{file?.name || m("Drag and drop a file here")}</strong>
       <span>{m("or click to browse from your device")}</span>
@@ -1134,6 +1135,7 @@ Field.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 FileDrop.propTypes = {
+  compact: PropTypes.bool,
   maxFileMb: PropTypes.number,
   file: PropTypes.object,
   onChange: PropTypes.func.isRequired,

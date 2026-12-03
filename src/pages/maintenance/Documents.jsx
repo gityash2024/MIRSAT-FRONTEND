@@ -1,5 +1,6 @@
 import ActionMenu from "./ActionMenu";
 import PropTypes from "prop-types";
+import styled from "styled-components";
 import { SelectInput } from "./DesignSelect";
 import { useState } from "react";
 import {
@@ -704,12 +705,21 @@ export function DocumentRemovalDialog({ document, deleting = false, onClose, onS
   );
 }
 
+const DocumentSettings = styled.details`
+  margin-block-start: 16px;
+  summary {
+    cursor: pointer;
+    padding-block: 8px;
+    font-weight: 600;
+  }
+`;
+
 export function UploadDocument({ assetId, equipmentId, onClose, onSaved } = {}) {
   const m = useCopy();
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const embedded = Boolean(assetId);
-  const { manage } = useMaintenanceAccess("documents");
+  const { manage, user } = useMaintenanceAccess("documents");
   const lookups = useResource("/documents/lookups", {}, manage);
   const [values, setValues] = useState({
     title: "",
@@ -720,7 +730,7 @@ export function UploadDocument({ assetId, equipmentId, onClose, onSaved } = {}) 
     documentType: "",
     versionLabel: "v1.0",
     language: "English",
-    owner: "",
+    owner: embedded ? user?._id || user?.id || "" : "",
     accessLevel: "all",
     authorizedUsers: [],
     controlled: true,
@@ -729,16 +739,79 @@ export function UploadDocument({ assetId, equipmentId, onClose, onSaved } = {}) 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const change = (name, value) =>
-    setValues((old) => ({ ...old, [name]: value }));
+    setValues((old) => ({
+      ...old,
+      [name]: value,
+      ...(embedded && name === "documentType" && !old.category && {
+        category: { Certificate: "Certificates", Manual: "Manuals", Policy: "Policies & SOPs", Report: "Inspection Records" }[value] || "Other Records",
+      }),
+    }));
   const fields = lookups.data?.data || {};
   const invalidUpload = !file || file.size > (fields.maxFileMb || 25) * 1024 * 1024 ||
-    ["title", "category", "documentType", "versionLabel", "language", "owner"].some((key) => !values[key]?.trim()) ||
+    ["title", "category", "documentType", "versionLabel", "language", ...(!embedded ? ["owner"] : [])].some((key) => !values[key]?.trim()) ||
     (values.accessLevel === "restricted" && !values.authorizedUsers.length);
 
   if (!manage)
     return (
       <ErrorBox>{m("Access to this module has not been granted")}</ErrorBox>
     );
+  const documentFields = [
+    { name: "title", label: "Document Title", required: true },
+    {
+      name: "documentType",
+      label: "Document Type",
+      options: ["PDF", "Manual", "Certificate", "Report", "Policy", "Other"],
+      required: true,
+    },
+    { name: "category", label: "Category", options: DOCUMENT_CATEGORIES, required: true },
+    { name: "versionLabel", label: "Version", required: true, maxLength: 30 },
+    { name: "language", label: "Language", options: ["English", "Arabic", "Other"], required: true },
+    { name: "owner", label: "Document Owner", options: optionsFrom(fields.users), required: !embedded },
+    { name: "description", label: "Description", type: "textarea", wide: true },
+  ];
+  const controlFields = [
+    { name: "effectiveDate", label: "Effective Date", type: "date" },
+    { name: "reviewDate", label: "Review Date", type: "date" },
+    { name: "expiryDate", label: "Expiry Date", type: "date" },
+    {
+      name: "accessLevel",
+      label: "Access Level",
+      options: [
+        { value: "all", label: "All Authorized Users" },
+        { value: "restricted", label: "Restricted Access" },
+      ],
+    },
+  ];
+  const renderField = (field) => (
+    <Field key={field.name} field={field} value={values[field.name] || ""}
+      onChange={(value) => change(field.name, value)} />
+  );
+  const taskField = Boolean(fields.tasks?.length) && renderField({
+    name: "task", label: "Work Order", options: optionsFrom(fields.tasks, "title"),
+  });
+  const permissionControls = (
+    <>
+      {values.accessLevel === "restricted" && (
+        <Label style={{ marginTop: 20 }}>
+          {m("Authorized Users")}
+          <SelectInput
+            multiple
+            value={values.authorizedUsers}
+            onChange={(event) => change(
+              "authorizedUsers", [...event.target.selectedOptions].map((option) => option.value),
+            )}
+          >
+            {(fields.users || []).map((user) => <option key={user._id} value={user._id}>{user.name}</option>)}
+          </SelectInput>
+        </Label>
+      )}
+      <Label style={{ marginTop: 20, flexDirection: "row", alignItems: "center" }}>
+        <input type="checkbox" checked={values.controlled}
+          onChange={(event) => change("controlled", event.target.checked)} />
+        {m("ISO record control")}
+      </Label>
+    </>
+  );
   const form = (
     <ResourceState resource={lookups}>
       <form
@@ -774,229 +847,129 @@ export function UploadDocument({ assetId, equipmentId, onClose, onSaved } = {}) 
           }
         }}
       >
-        <Grid>
-          <Panel>
-            <h2>{m("1. Upload File")}</h2>
-            <p>
-              {m("Choose the primary file to store in the document library")}
-            </p>
-            <FileDrop
-              file={file}
-              onChange={setFile}
-              maxFileMb={fields.maxFileMb || 25}
-              required
-            />
-            <h2 style={{ marginTop: 32 }}>{m("2. Document Details")}</h2>
-            <p>
-              {m(
-                "Add information that helps users identify and retrieve the file.",
-              )}
-            </p>
+        {embedded ? (
+          <>
+            <FileDrop file={file} onChange={setFile} maxFileMb={fields.maxFileMb || 25} required compact />
             <FormGrid>
-              {[
-                { name: "title", label: "Document Title", required: true },
-                {
-                  name: "documentType",
-                  label: "Document Type",
-                  options: [
-                    "PDF",
-                    "Manual",
-                    "Certificate",
-                    "Report",
-                    "Policy",
-                    "Other",
-                  ],
-                  required: true,
-                },
-                {
-                  name: "category",
-                  label: "Category",
-                  options: DOCUMENT_CATEGORIES,
-                  required: true,
-                },
-                {
-                  name: "versionLabel",
-                  label: "Version",
-                  required: true,
-                  maxLength: 30,
-                },
-                {
-                  name: "language",
-                  label: "Language",
-                  options: ["English", "Arabic", "Other"],
-                  required: true,
-                },
-                {
-                  name: "owner",
-                  label: "Document Owner",
-                  options: optionsFrom(fields.users),
-                  required: true,
-                },
-                {
-                  name: "description",
-                  label: "Description",
-                  type: "textarea",
-                  wide: true,
-                },
-              ].map((field) => (
-                <Field
-                  key={field.name}
-                  field={field}
-                  value={values[field.name]}
-                  onChange={(value) => change(field.name, value)}
-                />
-              ))}
+              {documentFields.slice(0, 2).map(renderField)}
+              {renderField({ name: "effectiveDate", label: "Issue Date", type: "date" })}
+              {renderField(controlFields[2])}
+              {renderField({ name: "referenceNumber", label: "Reference Number", maxLength: 200 })}
+              <Field field={{ name: "status", label: "Status", readOnly: true }} value={m("Active")} />
+              {renderField(documentFields.at(-1))}
             </FormGrid>
-            <h2 style={{ marginTop: 32 }}>{m("3. Link & Control")}</h2>
-            <p>
-              {m(embedded
-                ? "Define where the document belongs and how it is controlled."
-                : "Choose Asset for an asset record, Equipment for a specific item, or Work Order for a job record. Leave these fields blank to make the document fleet-wide.")}
-            </p>
-            <FormGrid>
-              {!embedded && (<>
-              <Field
-                field={{
-                  name: "asset",
-                  label: "Select Asset",
-                  options: optionsFrom(fields.assets, "displayName"),
-                }}
-                value={values.asset}
-                onChange={(value) => {
-                  change("asset", value);
-                  change("equipment", "");
-                }}
+            <DocumentSettings>
+              <summary>{m("Document settings")}</summary>
+              <FormGrid>
+                {documentFields.slice(2, -1).map(renderField)}
+                {renderField(controlFields[1])}
+                {renderField(controlFields[3])}
+                {taskField}
+              </FormGrid>
+              {permissionControls}
+            </DocumentSettings>
+            {error && <ErrorBox role="alert">{error}</ErrorBox>}
+            <Actions style={{ marginTop: 20, justifyContent: "flex-end" }}>
+              <Button type="button" onClick={onClose} disabled={busy}>{m("Cancel")}</Button>
+              <Button $primary type="submit" disabled={busy || invalidUpload}>
+                {m(busy ? "Uploading…" : "Upload Document")}
+              </Button>
+            </Actions>
+          </>
+        ) : (
+          <Grid>
+            <Panel>
+              <h2>{m("1. Upload File")}</h2>
+              <p>
+                {m("Choose the primary file to store in the document library")}
+              </p>
+              <FileDrop
+                file={file}
+                onChange={setFile}
+                maxFileMb={fields.maxFileMb || 25}
+                required
               />
-              <Field
-                field={{
-                  name: "equipment",
-                  label: "Select Equipment",
-                  options: optionsFrom(
-                    (fields.equipment || []).filter(
-                      (row) => !values.asset || row.asset === values.asset,
-                    ),
-                  ),
-                }}
-                value={values.equipment}
-                onChange={(value) => change("equipment", value)}
-              />
-              </>)}
-              {Boolean(fields.tasks?.length) && (
+              <h2 style={{ marginTop: 32 }}>{m("2. Document Details")}</h2>
+              <p>
+                {m(
+                  "Add information that helps users identify and retrieve the file.",
+                )}
+              </p>
+              <FormGrid>
+                {documentFields.map(renderField)}
+              </FormGrid>
+              <h2 style={{ marginTop: 32 }}>{m("3. Link & Control")}</h2>
+              <p>
+                {m("Choose Asset for an asset record, Equipment for a specific item, or Work Order for a job record. Leave these fields blank to make the document fleet-wide.")}
+              </p>
+              <FormGrid>
                 <Field
                   field={{
-                    name: "task",
-                    label: "Work Order",
-                    options: optionsFrom(fields.tasks, "title"),
+                    name: "asset",
+                    label: "Select Asset",
+                    options: optionsFrom(fields.assets, "displayName"),
                   }}
-                  value={values.task || ""}
-                  onChange={(value) => change("task", value)}
+                  value={values.asset}
+                  onChange={(value) => {
+                    change("asset", value);
+                    change("equipment", "");
+                  }}
                 />
-              )}
-            </FormGrid>
-          </Panel>
-          <div>
-            <Panel>
-              <h2>{m("Document Control")}</h2>
-              <p>{m("Review the control settings for this record.")}</p>
-              <FormGrid style={{ gridTemplateColumns: "1fr" }}>
-                {[
-                  {
-                    name: "effectiveDate",
-                    label: "Effective Date",
-                    type: "date",
-                  },
-                  { name: "reviewDate", label: "Review Date", type: "date" },
-                  { name: "expiryDate", label: "Expiry Date", type: "date" },
-                  {
-                    name: "accessLevel",
-                    label: "Access Level",
-                    options: [
-                      { value: "all", label: "All Authorized Users" },
-                      { value: "restricted", label: "Restricted Access" },
-                    ],
-                  },
-                ].map((field) => (
-                  <Field
-                    key={field.name}
-                    field={field}
-                    value={values[field.name] || ""}
-                    onChange={(value) => change(field.name, value)}
-                  />
-                ))}
+                <Field
+                  field={{
+                    name: "equipment",
+                    label: "Select Equipment",
+                    options: optionsFrom(
+                      (fields.equipment || []).filter(
+                        (row) => !values.asset || row.asset === values.asset,
+                      ),
+                    ),
+                  }}
+                  value={values.equipment}
+                  onChange={(value) => change("equipment", value)}
+                />
+                {taskField}
               </FormGrid>
-              {values.accessLevel === "restricted" && (
-                <Label style={{ marginTop: 20 }}>
-                  {m("Authorized Users")}
-                  <SelectInput
-                    multiple
-                    value={values.authorizedUsers}
-                    onChange={(event) =>
-                      change(
-                        "authorizedUsers",
-                        [...event.target.selectedOptions].map(
-                          (option) => option.value,
-                        ),
-                      )
-                    }
-                  >
-                    {(fields.users || []).map((user) => (
-                      <option key={user._id} value={user._id}>
-                        {user.name}
-                      </option>
-                    ))}
-                  </SelectInput>
-                </Label>
-              )}
-              <Label
-                style={{
-                  marginTop: 20,
-                  flexDirection: "row",
-                  alignItems: "center",
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={values.controlled}
-                  onChange={(event) =>
-                    change("controlled", event.target.checked)
-                  }
-                />
-                {m("ISO record control")}
-              </Label>
-              {error && <ErrorBox role="alert">{error}</ErrorBox>}
-              <Actions style={{ marginTop: 24 }}>
-                <Button $primary type="submit" disabled={busy || invalidUpload}>
-                  {m(busy ? "Uploading…" : "Upload & Save")}
-                </Button>
-                {embedded ? (
-                  <Button type="button" onClick={onClose} disabled={busy}>{m("Cancel")}</Button>
-                ) : (
+            </Panel>
+            <div>
+              <Panel>
+                <h2>{m("Document Control")}</h2>
+                <p>{m("Review the control settings for this record.")}</p>
+                <FormGrid style={{ gridTemplateColumns: "1fr" }}>
+                  {controlFields.map(renderField)}
+                </FormGrid>
+                {permissionControls}
+                {error && <ErrorBox role="alert">{error}</ErrorBox>}
+                <Actions style={{ marginTop: 24 }}>
+                  <Button $primary type="submit" disabled={busy || invalidUpload}>
+                    {m(busy ? "Uploading…" : "Upload & Save")}
+                  </Button>
                   <Button as={Link} to="/documents">{m("Cancel")}</Button>
-                )}
-              </Actions>
-            </Panel>
-            <Panel>
-              <h3>{m("Where should I link it?")}</h3>
-              <Definition $columns={1}>
-                {[
-                  ["Asset", "A vessel-level certificate or policy"],
-                  ["Equipment", "A manual or record for installed equipment"],
-                  ["Fleet-wide", "A policy or SOP used across all assets"],
-                ].map(([label, description]) => (
-                  <div key={label}>
-                    <dt>{m(label)}</dt>
-                    <dd>{m(description)}</dd>
-                  </div>
-                ))}
-              </Definition>
-            </Panel>
-          </div>
-        </Grid>
+                </Actions>
+              </Panel>
+              <Panel>
+                <h3>{m("Where should I link it?")}</h3>
+                <Definition $columns={1}>
+                  {[
+                    ["Asset", "A vessel-level certificate or policy"],
+                    ["Equipment", "A manual or record for installed equipment"],
+                    ["Fleet-wide", "A policy or SOP used across all assets"],
+                  ].map(([label, description]) => (
+                    <div key={label}>
+                      <dt>{m(label)}</dt>
+                      <dd>{m(description)}</dd>
+                    </div>
+                  ))}
+                </Definition>
+              </Panel>
+            </div>
+          </Grid>
+        )}
       </form>
     </ResourceState>
   );
   if (embedded) {
-    return <Modal title={m("Add Document")} onClose={onClose} busy={busy} wide>{form}</Modal>;
+    return <Modal title={m("Add Document")} onClose={onClose} busy={busy} width="780px">{form}</Modal>;
   }
   return (
     <Page>
@@ -1098,6 +1071,7 @@ function DocumentDetailContent({
       <FormGrid style={{ margin: "32px 0" }}>
         {[
           ["Document Type", document.documentType || document.category],
+          ...(document.referenceNumber ? [["Reference Number", document.referenceNumber]] : []),
           [
             "Linked To",
             document.equipment?.name ||

@@ -30,6 +30,9 @@ const Items = styled(MenuItems)`
   button[data-focus] {
     background: #edf3fc;
   }
+  button[data-danger] {
+    color: var(--color-error);
+  }
 `;
 export default function ActionMenu({ label, items, compact }) {
   return (
@@ -41,7 +44,7 @@ export default function ActionMenu({ label, items, compact }) {
       <Items anchor="bottom end" portal modal={false}>
         {items.filter(Boolean).map((item) => (
           <MenuItem key={item.label}>
-            <button type="button" onClick={item.onClick}>
+            <button type="button" data-danger={item.danger ? "" : undefined} onClick={item.onClick}>
               {item.label}
             </button>
           </MenuItem>

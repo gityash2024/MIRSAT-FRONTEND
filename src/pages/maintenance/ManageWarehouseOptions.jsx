@@ -1,6 +1,25 @@
 import { useState } from "react";
+import styled from "styled-components";
 import { maintenanceService as service, maintenanceError } from "../../services/maintenance.service";
 import { Actions, Button, ErrorBox, FormDialog, Modal, ResourceState, TableWrap, useCopy, useResource } from "./shared";
+
+const RowAction = styled.button`
+  border: 0;
+  background: transparent;
+  min-height: 36px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--color-navy);
+  cursor: pointer;
+  &[data-danger] { color: var(--color-error); }
+  &:disabled { color: var(--color-text-muted); cursor: default; }
+  &:hover:enabled { text-decoration: underline; }
+`;
+const ManagementTable = styled(TableWrap)`
+  table { min-width: 0; }
+  th, td { padding: 8px 10px; }
+  td:last-child > div { gap: 4px; }
+`;
 
 export default function ManageWarehouseOptions({ title, type, warehouse, onClose, onChanged }) {
   const m = useCopy();
@@ -19,19 +38,24 @@ export default function ManageWarehouseOptions({ title, type, warehouse, onClose
   };
   const target = (entry) => location ? `${path}/${entry._id}` : path;
   const identify = (entry) => location ? {} : { type, currentName: entry.name };
+  const addLabel = location ? "Add Storage Location" :
+    { unit: "Add Unit", manufacturer: "Add Manufacturer", category: "Add Category" }[type];
+  const dialogTitle = type === "unit" ? "Manage Units of Measure" : title;
   if (action) {
     const { kind, entry } = action;
     return (
-      <FormDialog centered title={m(kind === "add" ? "Add" : kind === "edit" ? "Edit" : "Delete") + " · " + m(title)}
+      <FormDialog centered width="570px" subtitle={location ? warehouseName : undefined}
+        title={kind === "add" ? addLabel : m(kind === "edit" ? "Edit" : "Delete") + " · " + m(dialogTitle)}
         fields={kind === "delete" ? [] : [
-          { name: "name", label: "Name", required: true, maxLength: type === "unit" ? 30 : type === "category" ? 100 : 200 },
+          { name: "name", label: location ? "Location Name" : "Name", required: true, wide: location,
+            maxLength: type === "unit" ? 30 : type === "category" ? 100 : 200 },
           ...(type === "unit" ? [
             { name: "abbreviation", label: "Abbreviation", required: true, maxLength: 30 },
             { name: "precision", label: "Decimal Places", required: true, type: "number", min: 0, max: 4, step: 1 },
           ] : []),
         ]}
         initial={entry ? { name: entry.name, abbreviation: entry.abbreviation || "", precision: entry.precision ?? (/^(piece|pcs?)$/i.test(entry.name) ? 0 : 4) } : {}}
-        submitLabel={kind === "delete" ? "Delete" : "Save"}
+        submitLabel={kind === "add" ? location ? "Add Location" : addLabel : kind === "delete" ? "Delete" : "Save"}
         onClose={() => setAction(null)}
         onSubmit={async (values) => {
           const input = { name: values.name, ...(type === "unit" && { abbreviation: values.abbreviation, precision: values.precision }) };
@@ -45,14 +69,14 @@ export default function ManageWarehouseOptions({ title, type, warehouse, onClose
     );
   }
   return (
-    <Modal title={m(title)} onClose={onClose} busy={busy} wide>
+    <Modal title={m(dialogTitle)} onClose={onClose} busy={busy} width="690px" padding="22px">
       <Actions style={{ justifyContent: warehouseName ? "space-between" : "flex-end", marginBottom: 16 }}>
         {warehouseName && <strong>{warehouseName}</strong>}
-        <Button $primary type="button" onClick={() => setAction({ kind: "add" })}>{m(location ? "Add Storage Location" : "Add")}</Button>
+        <Button $primary type="button" onClick={() => setAction({ kind: "add" })}>{m(addLabel)}</Button>
       </Actions>
       {error && <ErrorBox role="alert">{error}</ErrorBox>}
       <ResourceState resource={resource} empty={rows.length === 0}>
-        <TableWrap>
+        <ManagementTable>
           <table>
             <thead><tr><th>{m("Name")}</th><th>{m("Status")}</th><th>{m("Actions")}</th></tr></thead>
             <tbody>
@@ -67,8 +91,8 @@ export default function ManageWarehouseOptions({ title, type, warehouse, onClose
                   <td>{m(entry.inactive ? "Inactive" : "Active")}</td>
                   <td>
                     <Actions>
-                      <Button type="button" disabled={busy} onClick={() => setAction({ kind: "edit", entry })}>{m("Edit")}</Button>
-                      <Button type="button" disabled={busy || entry.inactive || entry.hasStock || entry.hasPendingAdjustment}
+                      <RowAction type="button" disabled={busy} onClick={() => setAction({ kind: "edit", entry })}>{m("Edit")}</RowAction>
+                      <RowAction type="button" disabled={busy || entry.inactive || entry.hasStock || entry.hasPendingAdjustment}
                         onClick={async () => {
                           setBusy(true);
                           setError("");
@@ -77,10 +101,9 @@ export default function ManageWarehouseOptions({ title, type, warehouse, onClose
                             changed({ previous: entry.name, id: entry._id, inactive: true });
                           } catch (err) { setError(maintenanceError(err)); }
                           finally { setBusy(false); }
-                        }}>{m("Deactivate")}</Button>
-                      <Button type="button" disabled={busy || locked} title={reason || undefined}
-                        style={{ color: locked ? "var(--color-text-muted)" : "var(--color-error)" }}
-                        onClick={() => setAction({ kind: "delete", entry })}>{m("Delete")}</Button>
+                        }}>{m("Deactivate")}</RowAction>
+                      <RowAction type="button" data-danger disabled={busy || locked} title={reason || undefined}
+                        onClick={() => setAction({ kind: "delete", entry })}>{m("Delete")}</RowAction>
                     </Actions>
                     {reason && <small>{reason}</small>}
                     {entry.hasStock && <small>{m("Move all stock before deactivating this location")}</small>}
@@ -89,7 +112,7 @@ export default function ManageWarehouseOptions({ title, type, warehouse, onClose
               })}
             </tbody>
           </table>
-        </TableWrap>
+        </ManagementTable>
       </ResourceState>
       <Actions style={{ justifyContent: "flex-end", marginTop: 16 }}>
         <Button type="button" onClick={onClose}>{m("Close")}</Button>

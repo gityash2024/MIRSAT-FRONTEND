@@ -95,7 +95,7 @@ const EditorToggle = styled(FieldLabel)`
     background: var(--mp-border);
     cursor: pointer;
     &:checked {
-      background: var(--mp-accent);
+      background: var(--color-navy);
     }
     &::after {
       content: "";
@@ -703,21 +703,21 @@ function Editor({ existing, assetId }) {
                           ["paused", "Paused"],
                         ]),
                       )}
-                      <EditorToggle>
-                        {m("Create work order automatically")}
-                        <input
-                          type="checkbox"
-                          role="switch"
-                          checked={
-                            values.automatic && data.canSchedule !== false
-                          }
-                          disabled={data.canSchedule === false}
-                          onChange={(event) =>
-                            change("automatic", event.target.checked)
-                          }
-                        />
-                      </EditorToggle>
                     </Columns>
+                    <EditorToggle>
+                      {m("Create work order automatically")}
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        checked={
+                          values.automatic && data.canSchedule !== false
+                        }
+                        disabled={data.canSchedule === false}
+                        onChange={(event) =>
+                          change("automatic", event.target.checked)
+                        }
+                      />
+                    </EditorToggle>
                     {data.canSchedule === false && (
                       <MutedText>
                         {m("Task access is required for automatic generation.")}

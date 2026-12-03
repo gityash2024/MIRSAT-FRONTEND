@@ -44,6 +44,15 @@ const labels = {
   transfer: "Transfer Stock",
   adjustment: "Stock Adjustment",
 };
+const detailHeadings = {
+  receipt: "Receive Stock Details",
+  reserve: "Reserve Stock Details",
+  release: "Release Reservation Details",
+  issue: "Issue Reserved Stock Details",
+  return: "Return Unused Stock Details",
+  transfer: "Transfer Stock Details",
+  adjustment: "Stock Adjustment Details",
+};
 const quantityLabels = {
   receipt: "Quantity Received",
   reserve: "Quantity to Reserve",
@@ -98,6 +107,10 @@ const StockPreview = styled.div`
 const ImpactPanel = styled(Panel)`
   margin-bottom: 10px;
   > p:last-child { margin-bottom: 0; }
+`;
+const MovementPanel = styled(Panel)`
+  padding: 18px;
+  h2 { margin-bottom: 16px; }
 `;
 const ConfirmActions = styled(Actions)`
   display: grid;
@@ -349,9 +362,6 @@ function MovementForm({ data, type }) {
       <Header>
         <div>
           <h1>{m(labels[type])}</h1>
-          <p>
-            {m("Record a stock movement and update the available quantity.")}
-          </p>
         </div>
       </Header>
       <Panel
@@ -383,7 +393,6 @@ function MovementForm({ data, type }) {
       {!submitted.current && (
         <Panel>
           <h2>{m("Movement Type")}</h2>
-          <p>{m("Choose the operation you want to record.")}</p>
           <Actions>
             {Object.entries(labels).map(([value, label]) => (
               <Button
@@ -488,9 +497,8 @@ function MovementForm({ data, type }) {
             </ErrorBox>
           ))}
         <Grid $columns="minmax(0,1.78fr) minmax(300px,1fr)">
-          <Panel>
-            <h2>{m("Movement Details")}</h2>
-            <p>{m("Enter the information for this stock movement.")}</p>
+          <MovementPanel>
+            <h2>{m(detailHeadings[type])}</h2>
             <fieldset
               disabled={busy || Boolean(submitted.current)}
               style={{ padding: 0, border: 0, minWidth: 0 }}
@@ -599,7 +607,7 @@ function MovementForm({ data, type }) {
             {!saved && (
               <>
                 <h3 style={{ marginTop: 24 }}>{m("Attachment")}</h3>
-                <FileDrop file={file} onChange={setFile} />
+                <FileDrop file={file} onChange={setFile} compact />
               </>
             )}
             {submitted.current && !saved && (
@@ -609,7 +617,7 @@ function MovementForm({ data, type }) {
                 )}
               </p>
             )}
-          </Panel>
+          </MovementPanel>
           <div>
           <ImpactPanel>
             <h2>{m("Stock Impact")}</h2>

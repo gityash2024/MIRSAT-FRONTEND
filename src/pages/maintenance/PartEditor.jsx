@@ -187,6 +187,7 @@ function Editor({ data, canDocuments }) {
     return field(name, label, {
       required: type !== "manufacturer" || !editing,
       searchable: true,
+      placeholder: { category: "Search or select a category", manufacturer: "Search or select a manufacturer", unit: "Search or select a unit" }[type],
       actions: config.disabled ? [] : [
         { label: m({ unit: "Add unit", manufacturer: "Add manufacturer", category: "Add category" }[type]), onClick: () => setAddEntry({ name, label, type }) },
         { label: m(manageTitle), onClick: () => setManageEntry({ type, name, title: manageTitle }) },
@@ -302,6 +303,7 @@ function Editor({ data, canDocuments }) {
             <FormGrid>
               {field("name", "Part Name", {
                 required: true,
+                placeholder: "Enter part name",
                 disabled: Boolean(savedId) && !editing,
               })}
               {field("sku", "Part Number", {
@@ -322,10 +324,11 @@ function Editor({ data, canDocuments }) {
             <h2>{m("Part Details")}</h2>
             {editing && <p>{m("Manufacturer and purchasing reference information.")}</p>}
             <FormGrid>
-              {field("manufacturerPartNumber", "Manufacturer Part No.")}
+              {field("manufacturerPartNumber", "Manufacturer Part No.", { placeholder: "Enter manufacturer part number" })}
               {managed("manufacturer", "Manufacturer", "manufacturer", { disabled: Boolean(savedId) && !editing })}
               {managed("unit", "Unit of Measure", "unit", { disabled: Boolean(savedId) && !editing })}
               {field("compatibleAssetType", "Compatible Asset Type", {
+                placeholder: "Select asset type",
                 options: (types.data?.data || []).map((type) => ({
                   value: type.name,
                   label: type.name,
@@ -338,7 +341,7 @@ function Editor({ data, canDocuments }) {
                 onChange={(next) => change("compatibleEquipmentModels", next)} onClose={() => setModelSearch("")}>
                 <div style={{ position: "relative" }}>
                   <ComboboxInput aria-label={m("Search equipment models")}
-                    placeholder={values.compatibleEquipmentModels.join(", ") || m("Select")}
+                    placeholder={values.compatibleEquipmentModels.join(", ") || m("Search and select models")}
                     onChange={(event) => setModelSearch(event.target.value)} style={{ paddingInlineEnd: 40 }} />
                   <ComboboxButton type="button" aria-label={m("Compatible Equipment Models")}
                     style={{ position: "absolute", insetInlineEnd: 12, insetBlock: 8, border: 0, background: "transparent" }}><ChevronDown size={16} /></ComboboxButton>
@@ -363,11 +366,13 @@ function Editor({ data, canDocuments }) {
             <FormGrid>
               {field("defaultWarehouse", "Warehouse", {
                 required: !editing, searchable: true,
+                placeholder: "Select Warehouse",
                 options: optionsFrom(warehouses.data?.data),
                 disabled: Boolean(savedId) && !editing,
               })}
               {editing ? field("storageLocation", "Storage Location", { readOnly: true }) : field("openingLocation", "Storage Location", {
                 searchable: true, required: true, disabled: !values.defaultWarehouse || Boolean(savedId),
+                placeholder: "Search or select a storage location",
                 actions: [{ label: m("Manage Storage Locations"), onClick: () => setManageEntry({
                   warehouse: values.defaultWarehouse, title: "Manage Storage Locations",
                 }) }],
@@ -387,14 +392,15 @@ function Editor({ data, canDocuments }) {
                   whole: true,
                   min: 1,
                   required: true,
+                  placeholder: "e.g. 6",
                   disabled: Boolean(savedId),
                   step: 1,
                 })
               )}
-              {field("unitCost", "Unit Cost", { type: "number", min: 0 })}
+              {field("unitCost", "Unit Cost", { type: "number", min: 0, placeholder: "e.g. 25" })}
             </FormGrid>
             <div style={{ marginTop: 28 }}>
-              {field("description", "Notes", { type: "textarea", wide: true })}
+              {field("description", "Notes", { type: "textarea", wide: true, placeholder: "Add optional notes" })}
             </div>
           </PartSection>
           </PartSections>
